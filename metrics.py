@@ -390,7 +390,9 @@ class MetricsCollector:
         with open(file_path, "w") as f:
             json.dump(summary_dict, f, indent=2)
 
-    def print_summary(self, clients=None, threads_per_client=None):
+    def print_summary(
+        self, clients=None, threads_per_client=None, coroutines_per_client=None
+    ):
         """Print final test summary in standardized format and log to file."""
         summary = self.get_final_test_summary()
 
@@ -403,6 +405,8 @@ class MetricsCollector:
             summary_lines.append(f"Clients: {clients}")
         if threads_per_client is not None:
             summary_lines.append(f"Threads per Client: {threads_per_client}")
+        if coroutines_per_client is not None:
+            summary_lines.append(f"Coroutines per Client: {coroutines_per_client}")
         summary_lines.append(f"Workload Name: {summary.workload_name}")
         summary_lines.append(
             f"Total test run time: {summary.run_end - summary.run_start:.2f}s"
