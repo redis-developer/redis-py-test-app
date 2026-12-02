@@ -489,6 +489,57 @@ python main.py run \
 }
 ```
 
+## Running Many Instances Against One Environment
+
+`scripts/run_instances.sh` starts several sync and async app instances in parallel against one Redis Enterprise environment.
+Each instance gets its own output folder, so you can see what happened where.
+
+**1. Configure the environment once:**
+```bash
+cp .env_vars_template .env_vars   # .env_vars is git-ignored
+# Fill in PYTHON, the STANDALONE_* and CLUSTER_* endpoints, and LOGS_ROOT.
+```
+`.env_vars_template` lists every setting with a short description.
+Settings left empty fall back to the app's defaults.
+
+**2. Start instances:**
+```bash
+# The instance lists from .env_vars (STANDALONE_INSTANCES, CLUSTER_INSTANCES)
+scripts/run_instances.sh standalone
+scripts/run_instances.sh cluster
+scripts/run_instances.sh all
+
+# Instances given on the command line: <sync|async>:<workload profile>[:<count>]
+scripts/run_instances.sh cluster async:basic_rw:3 sync:high_throughput
+
+# Group two invocations (e.g. from two terminals) in one run folder
+RUN_ID=failover_1 scripts/run_instances.sh standalone
+RUN_ID=failover_1 scripts/run_instances.sh cluster
+```
+The instances run for `DURATION` seconds, or until you press Ctrl-C when `DURATION` is empty.
+Ctrl-C stops all instances gracefully.
+
+**3. Read the results.**
+Output goes to `<LOGS_ROOT>/<RUN_ID>/`:
+```
+run_info.txt                      run id, start/end time, test app commit, redis-py version
+standalone/01_sync_basic_rw/
+    app.log                       app log
+    stdout.log                    app stdout and stderr
+    summary.json                  final test summary
+    command.txt                   app command line (the password is passed in the environment)
+    exit_code                     app exit code
+standalone/02_async_basic_rw/
+cluster/01_sync_basic_rw/
+...
+```
+When all instances have stopped, the script prints a table with one row per instance: exit code, commands, failures, throughput, latency, reconnections, WARNING/ERROR counts, and the maintenance notifications redis-py handled.
+To print it again, or while instances are still running:
+```bash
+python3 scripts/summarize_run.py logs/runs/<RUN_ID>
+```
+redis-py logs maintenance notifications only at `DEBUG`, so keep `LOG_LEVEL=DEBUG` to see them.
+
 ## Manual Installation
 
 ### Prerequisites & Dependencies

@@ -31,6 +31,8 @@ ENV/
 .env.docker
 .env.production
 config.yaml
+# Settings for scripts/run_instances.sh (copied from .env_vars_template)
+.env_vars
 
 # IDE
 .idea/
