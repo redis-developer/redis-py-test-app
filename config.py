@@ -175,7 +175,15 @@ class WorkloadConfig:
 class TestConfig:
     mode: str = "standalone"  # standalone, cluster
     clients: int = 4  # Number of Redis clients
-    threads_per_client: int = 10  # Number of worker threads per Redis client
+    threads_per_client: int = (
+        10  # Number of worker threads per Redis client (sync path)
+    )
+
+    # Async execution path
+    async_mode: bool = False
+    coroutines_per_client: int = (
+        10  # Number of concurrent coroutines per client (async path)
+    )
 
     # Test duration (None = unlimited, integer = seconds)
     duration: Optional[int] = None  # Duration in seconds, None for unlimited
@@ -336,6 +344,12 @@ def load_config_from_file(file_path: str) -> RunnerConfig:
         test_data = data["test"]
         if "workload" in test_data:
             test_data["workload"] = WorkloadConfig(**test_data["workload"])
+            # Like the CLI, fall back to the workload's asyncMode option.
+            # An explicit test.async_mode wins.
+            if "async_mode" not in test_data:
+                test_data["async_mode"] = bool(
+                    test_data["workload"].get_option("asyncMode", False)
+                )
         data["test"] = TestConfig(**test_data)
 
     return RunnerConfig(**data)
@@ -350,6 +364,8 @@ def save_config_to_file(config: RunnerConfig, file_path: str):
             "mode": config.test.mode,
             "clients": config.test.clients,
             "threads_per_client": config.test.threads_per_client,
+            "async_mode": config.test.async_mode,
+            "coroutines_per_client": config.test.coroutines_per_client,
             "duration": config.test.duration,
             "target_ops_per_second": config.test.target_ops_per_second,
             "workload": config.test.workload.__dict__,

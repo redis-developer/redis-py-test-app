@@ -16,7 +16,7 @@ from config import (
     WorkloadProfiles,
     get_redis_version,
 )
-from test_runner import TestRunner
+from test_runner import TestRunner, AsyncTestRunner
 
 # Load environment variables from .env file
 load_dotenv()
@@ -374,8 +374,16 @@ def describe_profile(profile_name):
 @click.option(
     "--async-mode",
     type=bool,
-    default=lambda: get_env_or_default("TEST_ASYNC_MODE", False, bool),
-    help="Use asynchronous operations",
+    # None keeps the workload profile's asyncMode (for example async_mixed)
+    default=lambda: get_env_or_default("TEST_ASYNC_MODE", None, bool),
+    help="Use async client (redis.asyncio) instead of threaded sync client "
+    "(default: the workload profile's setting, otherwise False)",
+)
+@click.option(
+    "--coroutines-per-client",
+    type=int,
+    default=lambda: get_env_or_default("TEST_COROUTINES_PER_CLIENT", 10, int),
+    help="Number of concurrent coroutines per async client (async mode only)",
 )
 @click.option(
     "--transaction-size",
@@ -493,7 +501,9 @@ def run(**kwargs):
         _validate_config(config)
 
         # Run the test
-        runner = TestRunner(config)
+        runner = (
+            AsyncTestRunner(config) if config.test.async_mode else TestRunner(config)
+        )
         runner.start()
 
     except KeyboardInterrupt:
@@ -644,9 +654,11 @@ def _build_config_from_args(kwargs) -> RunnerConfig:
 
     # Build test config
     test_config = TestConfig(
-        mode="cluster" if kwargs.get("cluster", False) else "standalone",
+        mode="cluster" if kwargs["cluster_enabled"] else "standalone",
         clients=kwargs["clients"],
         threads_per_client=kwargs["threads_per_client"],
+        async_mode=bool(workload_config.get_option("asyncMode", False)),
+        coroutines_per_client=kwargs["coroutines_per_client"],
         duration=kwargs["duration"],
         target_ops_per_second=kwargs["target_ops_per_second"],
         workload=workload_config,
@@ -691,6 +703,9 @@ def _validate_config(config: RunnerConfig):
 
     if config.test.threads_per_client <= 0:
         raise ValueError("Number of threads per client must be greater than 0")
+
+    if config.test.async_mode and config.test.coroutines_per_client <= 0:
+        raise ValueError("Number of coroutines per client must be greater than 0")
 
     if not config.test.workload.type:
         raise ValueError("Workload type must be specified")
