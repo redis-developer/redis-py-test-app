@@ -709,6 +709,31 @@ python main.py run \
 - **Basic workloads**: ~3,500 ops/sec (SET/GET/DEL)
 - **Pipeline workloads**: 15K-33K ops/sec (batched operations)
 
+## Maintenance Scenarios and the Stats Add-on
+
+`maint_scripts/` runs the app against a Redis Enterprise cluster through one maintenance operation (`migrate`, `failover` or `node_maintenance`). It triggers the operation with the fault injector. It needs the fault injector URL in `FAULT_INJECTOR_URL`, and the database endpoints in `endpoints.json`. The default location is the repo root, or set `ENDPOINTS_CONFIG_PATH`. The file is ignored by git, because it holds the database passwords.
+
+```bash
+PYTHONPATH=../redis-py python3 maint_scripts/run_scenario.py --db standalone --event migrate
+```
+
+`stats_addon/` adds the stats the app does not record. It is opt-in and changes no app code. It records:
+
+- errors on the wire, and commands that succeeded only after a retry;
+- latency per maintenance phase;
+- new and closed connections, by node;
+- connections left in a relaxed-timeout state;
+- stuck and leaked connections;
+- maintenance notifications and handoffs.
+
+Run a scenario through it with:
+
+```bash
+PYTHONPATH=../redis-py python3 stats_addon/run_scenario_stats.py --db standalone --event migrate
+```
+
+The command exits with status 1 if one of the add-on's hooks could not be installed. See [stats_addon/README.md](stats_addon/README.md) for the output files, the report, and how to load the add-on in a plain `main.py run`. The hooks were checked against redis-py 7.1.1, the 8.2 branch and master. With 7.1.1, the async maintenance handler hooks are not installed, because async Smart Client Handoff starts in redis-py 8.1.
+
 ## Metrics & Monitoring
 
 The application provides comprehensive metrics and monitoring capabilities:

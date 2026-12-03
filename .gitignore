@@ -55,6 +55,9 @@ logs/
 # Data
 data/
 
+# Database endpoints and credentials for the maint_scripts
+endpoints.json
+
 # Docker
 .dockerignore
 
