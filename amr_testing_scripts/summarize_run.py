@@ -1,9 +1,13 @@
 #!/usr/bin/env python3
-"""Print one row per app instance of a scripts/run_instances.sh run.
+"""Print one row per app instance of an amr_testing_scripts/run_instances.sh run.
 
 Usage:
-    python3 scripts/summarize_run.py <run folder>
-    python3 scripts/summarize_run.py logs/runs/20261202_120000
+    python3 amr_testing_scripts/summarize_run.py <run folder>
+    python3 amr_testing_scripts/summarize_run.py logs/runs/20261202_120000
+
+Instance folders are found under <run folder>/<topology>/ for the standalone,
+cluster, standalone_tls and cluster_tls topologies, directly or in one folder
+per address variant.
 
 Each row comes from the instance folder:
     summary.json  commands, failures, throughput, latency, reconnections
@@ -11,18 +15,26 @@ Each row comes from the instance folder:
     app.log       WARNING/ERROR line counts, and the maintenance notifications
                   redis-py handled (logged only at DEBUG)
 
+It also writes summary.md (a Markdown table) and summary.csv to the run folder.
+They have one row per instance: the instance, its exit code, and every
+summary.json field, with run_start and run_end as local times.
+
 Only the standard library is used.
 """
 
+import csv
 import json
 import re
 import sys
 from collections import Counter
+from datetime import datetime
 from pathlib import Path
 
 # "Handling maintenance notification: NodeMigratingNotification(id=18, ..."
 NOTIFICATION = re.compile(r"Handling (?:maintenance|SMIGRATED) notification: (\w+)\(")
 LEVEL = re.compile(r" - (WARNING|ERROR) - ")
+
+TOPOLOGIES = ("standalone", "cluster", "standalone_tls", "cluster_tls")
 
 COLUMNS = (
     ("instance", 0),  # sized to the longest instance name
@@ -52,11 +64,17 @@ def scan_log(log_file: Path) -> tuple[Counter, Counter]:
     return levels, notifications
 
 
-def row(instance_dir: Path) -> tuple[list[str], Counter]:
+def read_instance(instance_dir: Path) -> tuple[dict, str]:
     summary_file = instance_dir / "summary.json"
     summary = json.loads(summary_file.read_text()) if summary_file.exists() else {}
     exit_file = instance_dir / "exit_code"
     exit_code = exit_file.read_text().strip() if exit_file.exists() else "running"
+    return summary, exit_code
+
+
+def row(
+    run_dir: Path, instance_dir: Path, summary: dict, exit_code: str
+) -> tuple[list[str], Counter]:
     levels, notifications = scan_log(instance_dir / "app.log")
 
     total = summary.get("total_commands_count")
@@ -68,7 +86,7 @@ def row(instance_dir: Path) -> tuple[list[str], Counter]:
         return "-" if v is None else f"{v:,}" if isinstance(v, int) else str(v)
 
     cells = [
-        f"{instance_dir.parent.name}/{instance_dir.name}",
+        instance_dir.relative_to(run_dir).as_posix(),
         exit_code,
         value("total_commands_count"),
         value("failed_commands_count"),
@@ -83,20 +101,63 @@ def row(instance_dir: Path) -> tuple[list[str], Counter]:
     return cells, notifications
 
 
+def write_summary_files(run_dir: Path, instances: list) -> None:
+    """Write summary.md and summary.csv: one row per instance, one column per
+    summary.json field."""
+    # Every field of every summary.json, in the order the app writes them
+    fields = list(dict.fromkeys(key for _, summary, _ in instances for key in summary))
+    header = ["instance", "exit", *fields]
+
+    def cell(key, value):
+        if value is None:
+            return ""
+        if key in ("run_start", "run_end"):
+            return datetime.fromtimestamp(value).strftime("%Y-%m-%d %H:%M:%S.%f")[:-3]
+        return str(value)
+
+    rows = [
+        [
+            instance_dir.relative_to(run_dir).as_posix(),
+            exit_code,
+            *(cell(key, summary.get(key)) for key in fields),
+        ]
+        for instance_dir, summary, exit_code in instances
+    ]
+
+    with open(run_dir / "summary.csv", "w", newline="") as f:
+        writer = csv.writer(f)
+        writer.writerow(header)
+        writer.writerows(rows)
+
+    lines = [
+        f"# Run {run_dir.name}",
+        "",
+        "| " + " | ".join(header) + " |",
+        "|" + "---|" * len(header),
+        *("| " + " | ".join(cells) + " |" for cells in rows),
+    ]
+    (run_dir / "summary.md").write_text("\n".join(lines) + "\n")
+
+
 def main():
     if len(sys.argv) != 2:
         sys.exit(__doc__)
     run_dir = Path(sys.argv[1])
+    # run_instances.sh writes command.txt first in every instance folder:
+    # <topology>/<instance>/ or <topology>/<address variant>/<instance>/
     instance_dirs = sorted(
-        d
-        for topology in ("standalone", "cluster")
-        for d in (run_dir / topology).glob("*")
-        if d.is_dir()
+        command_file.parent
+        for topology in TOPOLOGIES
+        for pattern in ("*/command.txt", "*/*/command.txt")
+        for command_file in (run_dir / topology).glob(pattern)
     )
     if not instance_dirs:
-        sys.exit(f"no instance folders under {run_dir}/standalone or {run_dir}/cluster")
+        sys.exit(f"no instance folders under {run_dir}/{{{','.join(TOPOLOGIES)}}}")
 
-    rows = [row(instance_dir) for instance_dir in instance_dirs]
+    instances = [
+        (instance_dir, *read_instance(instance_dir)) for instance_dir in instance_dirs
+    ]
+    rows = [row(run_dir, *instance) for instance in instances]
     widths = [width for _, width in COLUMNS]
     widths[0] = max(len("instance"), *(len(cells[0]) for cells, _ in rows))
 
@@ -111,6 +172,9 @@ def main():
             f"{name} x{count}" for name, count in sorted(notifications.items())
         )
         print(f"  {instance}: {handled or 'none'}")
+
+    write_summary_files(run_dir, instances)
+    print(f"\nSummary table: {run_dir / 'summary.md'} and summary.csv")
 
 
 if __name__ == "__main__":
