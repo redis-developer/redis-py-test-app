@@ -106,12 +106,15 @@ ssh -t <host> 'DETACH=1 RUN_ID=<run_name> ./remote_run.sh'
 - The first run installs git, make and Python 3.11 when they are missing, so it can ask for your sudo password. `-t` lets it ask.
 - With `DETACH=1`, the instances run in the background and keep running after you log out.
   The script prints the log path and a `kill -TERM <pid>` command that stops the run. Save both.
-- `RUN_ID` names the results folder. Without it, the folder is named after the start time.
+- The run id names the results folder and the log. It always starts with the start time.
+  `RUN_ID` adds a name after it: `RUN_ID=failover_1` gives a run id such as `20261207_164512_failover_1`.
+  Without `RUN_ID`, the run id is only the start time.
+- The script prints the run id. Use it as `<run_id>` in the commands below.
 
 Follow the progress:
 
 ```bash
-ssh <host> tail -f redis-py-test-app/logs/remote_run_<run_name>.log
+ssh <host> tail -f redis-py-test-app/logs/remote_run_<run_id>.log
 ```
 
 ## 5. Trigger the maintenance operation
@@ -128,22 +131,30 @@ Trigger the operation while the instances run.
 The run stops by itself after `DURATION`.
 At the end, the log has a summary table with one row per instance.
 
+The run folder also gets the same data as files, with one row per instance and one column per `summary.json` field:
+
+| File | Content |
+|---|---|
+| `summary.md` | Markdown table, easy to read in an editor preview |
+| `summary.csv` | The same table for spreadsheets |
+| `run_info.txt` | Run id, start and end time, test app commit, redis-py version, address variants and instance lists |
+
 To stop the run early:
 
 ```bash
 ssh <host> kill -TERM <pid>
 ```
 
-To print the summary table again:
+To print the summary table again and rewrite `summary.md` and `summary.csv`:
 
 ```bash
-ssh <host> 'cd redis-py-test-app && venv/bin/python3 amr_testing_scripts/summarize_run.py logs/runs/<run_name>'
+ssh <host> 'cd redis-py-test-app && venv/bin/python3 amr_testing_scripts/summarize_run.py logs/runs/<run_id>'
 ```
 
 To copy the results to your machine:
 
 ```bash
-scp -r <host>:redis-py-test-app/logs/runs/<run_name> .
+scp -r <host>:redis-py-test-app/logs/runs/<run_id> .
 ```
 
 Each instance writes to its own folder, `<topology>/<variant>/<NN>_<sync|async>_<workload>/`:

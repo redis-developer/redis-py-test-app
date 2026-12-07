@@ -512,10 +512,15 @@ amr_testing_scripts/run_instances.sh all
 # Instances given on the command line: <sync|async>:<workload profile>[:<count>]
 amr_testing_scripts/run_instances.sh cluster async:basic_rw:3 sync:high_throughput
 
-# Group two invocations (e.g. from two terminals) in one run folder
+# Name the run: the run folder is <start time>_failover_1, for example 20261207_164512_failover_1
+RUN_ID=failover_1 amr_testing_scripts/run_instances.sh all
+
+# Group two invocations (e.g. from two terminals) in one run folder:
+# pass the run id that the first one printed ("Run 20261207_164512_failover_1 -> ...")
 RUN_ID=failover_1 amr_testing_scripts/run_instances.sh standalone
-RUN_ID=failover_1 amr_testing_scripts/run_instances.sh cluster
+RUN_ID=20261207_164512_failover_1 amr_testing_scripts/run_instances.sh cluster
 ```
+The run id always starts with the start time, and `RUN_ID` adds a name after it.
 The async entries of the instance lists start only with `ASYNC_WORKLOADS="TRUE"` in `.env_vars`.
 Instances given on the command line always start.
 The instances run for `DURATION` seconds, or until you press Ctrl-C when `DURATION` is empty.
@@ -535,7 +540,7 @@ When the value is empty, redis-py detects the type from the host.
 The template uses `none` for standalone and leaves cluster empty.
 
 **3. Read the results.**
-Output goes to `<LOGS_ROOT>/<RUN_ID>/`:
+Output goes to `<LOGS_ROOT>/<run id>/`:
 ```
 run_info.txt                      run id, start/end time, test app commit, redis-py version
 standalone/01_sync_basic_rw/
@@ -550,9 +555,10 @@ cluster/01_sync_basic_rw/
 cluster/private_ip/01_sync_basic_rw/   with ADDRESS_VARIANTS
 ```
 When all instances have stopped, the script prints a table with one row per instance: exit code, commands, failures, throughput, latency, reconnections, WARNING/ERROR counts, and the maintenance notifications redis-py handled.
-To print it again, or while instances are still running:
+It also writes `summary.md` (a Markdown table) and `summary.csv` to the run folder, with one row per instance and one column per `summary.json` field.
+To print it again and rewrite the files, or while instances are still running:
 ```bash
-python3 amr_testing_scripts/summarize_run.py logs/runs/<RUN_ID>
+python3 amr_testing_scripts/summarize_run.py logs/runs/<run id>
 ```
 redis-py logs maintenance notifications only at `DEBUG`, so keep `LOG_LEVEL=DEBUG` to see them.
 
@@ -584,7 +590,7 @@ ssh <host> ./remote_run.sh cluster async:basic_rw:3         # other run_instance
 ssh <host> 'DETACH=1 RUN_ID=failover_1 ./remote_run.sh all' # in the background, survives logout
 ```
 Each run clones the repo, or updates an existing clone, installs `requirements.txt` into `<WORK_DIR>/venv`, writes `<WORK_DIR>/amr_testing_scripts/.env_vars` and starts `amr_testing_scripts/run_instances.sh`.
-With `DETACH=1` the output goes to `<WORK_DIR>/logs/remote_run_<RUN_ID>.log`, and the script prints a `kill -TERM <pid>` command that stops all instances gracefully.
+With `DETACH=1` the output goes to `<WORK_DIR>/logs/remote_run_<run id>.log`, and the script prints a `kill -TERM <pid>` command that stops all instances gracefully.
 
 ## Manual Installation
 

@@ -6,17 +6,19 @@ from dataclasses import dataclass, field
 from typing import Dict, List, Optional, Any, Union
 import yaml
 import json
-import importlib.metadata
 import re
 import ssl as ssl_module
 
+import redis
+
 
 def get_redis_version() -> str:
-    """Get the version of the redis-py package."""
-    try:
-        return importlib.metadata.version("redis")
-    except importlib.metadata.PackageNotFoundError:
-        return "unknown"
+    """Get the version of the imported redis-py package.
+
+    This is the package the app runs with, which can be a checkout put first on
+    PYTHONPATH instead of the installed one.
+    """
+    return redis.__version__
 
 
 def parse_duration(duration_str: str) -> int:

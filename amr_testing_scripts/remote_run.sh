@@ -26,9 +26,11 @@
 # the venv; the system Python is left unchanged.
 #
 # Environment:
-#   RUN_ID  names the run folder (default: the start time).
+#   RUN_ID  adds a name to the run id. The run id always starts with the start
+#           time: RUN_ID=failover_1 gives 20261207_164512_failover_1. It names
+#           the run folder.
 #   DETACH  set to 1 to run in the background. Output goes to
-#           WORK_DIR/logs/remote_run_<RUN_ID>.log; stop the run with the
+#           WORK_DIR/logs/remote_run_<run id>.log; stop the run with the
 #           printed "kill -TERM <pid>", which stops all instances gracefully.
 
 set -euo pipefail
@@ -188,7 +190,12 @@ else
     # Split the arguments on spaces
     read -r -a ARGS <<<"$RUN_ARGS"
 fi
-export RUN_ID="${RUN_ID:-$(date +%Y%m%d_%H%M%S)}"
+# Same run id as run_instances.sh builds, so the log and the run folder match:
+# the start time, then RUN_ID as a name, unless RUN_ID already starts with a time
+if [[ ! "${RUN_ID:-}" =~ ^[0-9]{8}_[0-9]{6} ]]; then
+    RUN_ID="$(date +%Y%m%d_%H%M%S)${RUN_ID:+_$RUN_ID}"
+fi
+export RUN_ID
 
 if [ "${DETACH:-0}" = 1 ]; then
     mkdir -p logs

@@ -11,11 +11,16 @@
 #   amr_testing_scripts/run_instances.sh cluster async:basic_rw:3 sync:high_throughput
 #       Starts 3 async basic_rw instances and 1 sync high_throughput instance.
 #   RUN_ID=failover_1 amr_testing_scripts/run_instances.sh all
-#       Starts both instance lists under logs/runs/failover_1/.
+#       Starts both instance lists under logs/runs/<start time>_failover_1/.
 #
 # Settings come from amr_testing_scripts/.env_vars (copy .env_vars_template); set ENV_VARS_FILE to
-# use another file. RUN_ID names the run folder (default: the start time); pass
-# the same RUN_ID to two invocations to group their output in one run folder.
+# use another file.
+#
+# The run id names the run folder and always starts with the start time
+# (YYYYMMDD_HHMMSS). RUN_ID adds a name after it: RUN_ID=failover_1 gives
+# 20261207_164512_failover_1. A RUN_ID that already starts with a start time
+# is kept as it is, so passing the printed run id to a second invocation groups
+# the output of both in one run folder.
 #
 # ADDRESS_VARIANTS (for example "private_ip external_ip") starts the instance
 # list once per variant, all in parallel. Each variant connects to its own
@@ -31,7 +36,8 @@
 #     exit_code     app exit code, written when the instance stops
 #
 # Ctrl-C (or SIGTERM to this script) stops all instances gracefully. When all
-# instances have stopped, amr_testing_scripts/summarize_run.py prints a table of the run.
+# instances have stopped, amr_testing_scripts/summarize_run.py prints a table of the run
+# and writes it to summary.md and summary.csv in the run folder.
 
 set -euo pipefail
 
@@ -58,7 +64,7 @@ die() {
 }
 
 usage() {
-    sed -n '2,14p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
+    sed -n '2,15p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
     exit 1
 }
 
@@ -91,7 +97,10 @@ case "$PYTHON" in
 esac
 APP_PYTHONPATH="${REDIS_PY_PATH:+$(abs_path "$REDIS_PY_PATH"):}$REPO_DIR"
 
-RUN_ID="${RUN_ID:-$(date +%Y%m%d_%H%M%S)}"
+# Prefix the start time unless RUN_ID already starts with one
+if [[ ! "${RUN_ID:-}" =~ ^[0-9]{8}_[0-9]{6} ]]; then
+    RUN_ID="$(date +%Y%m%d_%H%M%S)${RUN_ID:+_$RUN_ID}"
+fi
 RUN_DIR="$(abs_path "${LOGS_ROOT:-logs/runs}")/$RUN_ID"
 
 PIDS=()
