@@ -26,7 +26,8 @@ cp amr_testing_scripts/remote_run.sh ~/remote_run.sh
 |---|---|
 | `REPO_REF` | The branch or tag to run. The default is `main`. |
 | `WORK_DIR` | Where the repo is cloned on the machine. The default is `$HOME/redis-py-test-app`. |
-| `RUN_ARGS` | The `run_instances.sh` arguments. The default `all` starts the standalone and the cluster instances. |
+| `RUN_ARGS` | The `run_instances.sh` arguments. The default `all` starts every topology in `ALL_TOPOLOGIES`: standalone, cluster, standalone_tls and cluster_tls. |
+| `TLS_CA_CERT_PEM` | The CA certificate for the TLS databases. See [TLS](#tls). |
 | `INSTALL_PACKAGES` | Set to `0` to never install system packages. |
 
 Then fill in `ENV_VARS_OVERRIDES`, between `cat <<'EOF'` and `EOF`:
@@ -34,6 +35,8 @@ Then fill in `ENV_VARS_OVERRIDES`, between `cat <<'EOF'` and `EOF`:
 ```bash
 STANDALONE_PASSWORD='<standalone db password>'
 CLUSTER_PASSWORD='<cluster db password>'
+STANDALONE_TLS_PASSWORD='<standalone TLS db password>'
+CLUSTER_TLS_PASSWORD='<cluster TLS db password>'
 
 ADDRESS_VARIANTS="private_ip external_ip private_hostname external_hostname"
 
@@ -55,12 +58,15 @@ CLUSTER_PRIVATE_HOSTNAME_PORT="<port>"
 CLUSTER_EXTERNAL_HOSTNAME_HOST="<external fqdn>"
 CLUSTER_EXTERNAL_HOSTNAME_PORT="<port>"
 
+# The same 8 lines for each TLS database:
+# STANDALONE_TLS_<VARIANT>_HOST / _PORT and CLUSTER_TLS_<VARIANT>_HOST / _PORT
+
 DURATION="300"
 ```
 
 ### Passwords
 
-- Set one password for each database: `STANDALONE_PASSWORD` and `CLUSTER_PASSWORD`.
+- Set one password for each database: `STANDALONE_PASSWORD`, `CLUSTER_PASSWORD`, `STANDALONE_TLS_PASSWORD` and `CLUSTER_TLS_PASSWORD`.
 - All address variants of a topology use that topology's password, because the variants are different addresses of the same database.
 - Keep the single quotes around the passwords, and keep the quotes around `'EOF'`. Then characters such as `$` and `` ` `` in a password stay as they are.
 - Each instance gets its password in the `REDIS_PASSWORD` environment variable. The password does not appear in `command.txt` or in `ps`.
@@ -68,9 +74,27 @@ DURATION="300"
 
 ### Addresses
 
-- Every variant in `ADDRESS_VARIANTS` needs a HOST and a PORT for both databases.
+- Every variant in `ADDRESS_VARIANTS` needs a HOST and a PORT for every database in `ALL_TOPOLOGIES`.
   If one is missing, the script stops before it starts any instance.
 - To test fewer variants, remove them from `ADDRESS_VARIANTS`.
+
+### TLS
+
+A Redis Enterprise database with TLS on rejects plain connections, so TLS runs against two more databases: `standalone_tls` and `cluster_tls`.
+
+- Their instances connect with TLS and verify the server certificate.
+- The hostname check is on, except when the host is an IP address, which never matches the certificate name.
+- For the cluster TLS database, set `oss_cluster_api_preferred_endpoint_type` to `hostname`.
+  The cluster then returns node names that match the certificate.
+
+Paste the CA certificate into `TLS_CA_CERT_PEM`, between its `cat <<'EOF'` and `EOF` lines.
+The cluster's proxy certificate works as the CA. To print it:
+
+```bash
+curl -sk -u '<cluster user>:<cluster password>' https://<cluster fqdn>:9443/v1/cluster/certificates | python3 -c 'import json, sys; print(json.load(sys.stdin)["proxy_cert"])'
+```
+
+Without TLS databases, leave `TLS_CA_CERT_PEM` empty and add `ALL_TOPOLOGIES="standalone cluster"` to `ENV_VARS_OVERRIDES`.
 
 ### Duration
 
@@ -83,7 +107,7 @@ Add these lines to `ENV_VARS_OVERRIDES` when you need them:
 
 | Line | Effect |
 |---|---|
-| `ASYNC_WORKLOADS="TRUE"` | Also starts the async instances. With 4 variants, this starts 32 instances instead of 16. |
+| `ASYNC_WORKLOADS="TRUE"` | Also starts the async instances. With 4 topologies and 4 variants, this starts 64 instances instead of 32. |
 | `OTEL_ENDPOINT="<collector host>:4317"` | Sends metrics to an OpenTelemetry collector. Without a collector, each instance takes about 15 s longer to exit. |
 | Any other setting | Every setting from `.env_vars_template` can be added, for example `KEY_RANGE`, `VALUE_SIZE`, `THREADS_PER_CLIENT` or `SOCKET_TIMEOUT`. |
 
@@ -181,6 +205,7 @@ To change a setting, edit `~/remote_run.sh`, then copy it again (step 3).
 | The clone fails with an authentication error | `REPO_URL` uses HTTPS. For a private repo, set `REPO_URL` to the SSH URL and connect with `ssh -A` so the machine can use your SSH key. |
 | `<WORK_DIR> has local changes` | Files in the clone on the machine were edited. Commit or discard the changes. `amr_testing_scripts/.env_vars` is ignored by git, so it does not count. |
 | `<TOPOLOGY>_<VARIANT>_HOST and ..._PORT must be set` | A variant in `ADDRESS_VARIANTS` has no HOST or PORT. Add them or remove the variant. |
+| `TLS_CA_CERTS must be set` | `ALL_TOPOLOGIES` has a TLS topology but `TLS_CA_CERT_PEM` is empty. Paste the CA certificate, or remove the TLS topologies. |
 | `<TOPOLOGY>_INSTANCES has only async instances` | Set `ASYNC_WORKLOADS="TRUE"` or add sync instances to the list. |
 
 The generated `amr_testing_scripts/.env_vars` on the machine holds the passwords.

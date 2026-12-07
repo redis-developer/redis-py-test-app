@@ -33,6 +33,8 @@ ENV/
 config.yaml
 # Settings for amr_testing_scripts/run_instances.sh (copied from amr_testing_scripts/.env_vars_template)
 .env_vars
+# CA certificate that amr_testing_scripts/remote_run.sh writes for the TLS databases
+amr_testing_scripts/tls_ca.pem
 
 # IDE
 .idea/

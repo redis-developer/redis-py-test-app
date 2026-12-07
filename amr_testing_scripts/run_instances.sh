@@ -2,7 +2,8 @@
 # Run several test app instances in parallel against one environment.
 #
 # Usage:
-#   amr_testing_scripts/run_instances.sh <standalone|cluster|all> [<sync|async>:<workload>[:<count>] ...]
+#   amr_testing_scripts/run_instances.sh <topology|all> [<sync|async>:<workload>[:<count>] ...]
+#   <topology> is standalone, cluster, standalone_tls or cluster_tls.
 #
 # Examples:
 #   amr_testing_scripts/run_instances.sh standalone
@@ -11,7 +12,7 @@
 #   amr_testing_scripts/run_instances.sh cluster async:basic_rw:3 sync:high_throughput
 #       Starts 3 async basic_rw instances and 1 sync high_throughput instance.
 #   RUN_ID=failover_1 amr_testing_scripts/run_instances.sh all
-#       Starts both instance lists under logs/runs/<start time>_failover_1/.
+#       Starts the lists of every ALL_TOPOLOGIES entry under logs/runs/<start time>_failover_1/.
 #
 # Settings come from amr_testing_scripts/.env_vars (copy .env_vars_template); set ENV_VARS_FILE to
 # use another file.
@@ -26,6 +27,10 @@
 # list once per variant, all in parallel. Each variant connects to its own
 # <TOPOLOGY>_<VARIANT>_HOST and <TOPOLOGY>_<VARIANT>_PORT. Without variants,
 # instances connect to <TOPOLOGY>_HOST and <TOPOLOGY>_PORT.
+#
+# standalone_tls and cluster_tls are separate TLS databases. Their instances
+# connect with TLS and verify the server certificate with TLS_CA_CERTS. The
+# hostname check is on, except when the host is an IP address.
 #
 # Every instance writes to its own folder (<variant>/ only with variants):
 #   <LOGS_ROOT>/<RUN_ID>/<topology>/[<variant>/]<NN>_<sync|async>_<workload>/
@@ -64,7 +69,7 @@ die() {
 }
 
 usage() {
-    sed -n '2,15p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
+    sed -n '2,16p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
     exit 1
 }
 
@@ -76,11 +81,25 @@ source "$ENV_VARS_FILE"
 
 TOPOLOGY="${1:-}"
 [ $# -gt 0 ] && shift
-case "$TOPOLOGY" in
-standalone | cluster) TOPOLOGIES=("$TOPOLOGY") ;;
-all) TOPOLOGIES=(standalone cluster) ;;
-*) usage ;;
-esac
+is_topology() {
+    case "$1" in
+    standalone | cluster | standalone_tls | cluster_tls) return 0 ;;
+    *) return 1 ;;
+    esac
+}
+if [ "$TOPOLOGY" = all ]; then
+    # Split the topology list on spaces
+    read -r -a TOPOLOGIES <<<"${ALL_TOPOLOGIES:-standalone cluster}"
+    [ -n "${TOPOLOGIES[*]+x}" ] || die "ALL_TOPOLOGIES is empty"
+    for topology in "${TOPOLOGIES[@]}"; do
+        is_topology "$topology" ||
+            die "bad topology '$topology' in ALL_TOPOLOGIES; use standalone, cluster, standalone_tls or cluster_tls"
+    done
+elif is_topology "$TOPOLOGY"; then
+    TOPOLOGIES=("$TOPOLOGY")
+else
+    usage
+fi
 
 # Relative paths in the vars file are relative to the repo
 abs_path() {
@@ -164,7 +183,7 @@ start_instance() {
         main.py run
         --host "$host"
         --port "$port"
-        --cluster-enabled "$([ "$topology" = cluster ] && echo True || echo False)"
+        --cluster-enabled "$([[ "$topology" == cluster* ]] && echo True || echo False)"
         --async-mode "$([ "$mode" = async ] && echo True || echo False)"
         --workload-profile "$workload"
         --log-file "$dir/app.log"
@@ -191,6 +210,15 @@ start_instance() {
     add_opt --log-level "$log_level"
     add_opt --otel-endpoint "${OTEL_ENDPOINT:-}"
     add_opt --otel-export-interval "${OTEL_EXPORT_INTERVAL:-}"
+    if [[ "$topology" == *_tls ]]; then
+        APP_ARGS+=(--ssl-enabled True --ssl-ca-certs "$TLS_CA_FILE")
+        # An IP address never matches the certificate name
+        if [[ "$host" =~ ^[0-9]+(\.[0-9]+){3}$ || "$host" == *:* ]]; then
+            APP_ARGS+=(--ssl-check-hostname False)
+        else
+            APP_ARGS+=(--ssl-check-hostname True)
+        fi
+    fi
     # Extra args are split on spaces on purpose: they hold several arguments.
     # Globbing is off while splitting, so a "*" stays a "*".
     local word
@@ -228,13 +256,26 @@ for variant in "${VARIANTS[@]}"; do
     [ -z "$variant" ] || [[ "$variant" =~ ^[a-z0-9_]+$ ]] ||
         die "bad address variant '$variant'; use lowercase letters, digits and _"
 done
+TLS_CA_FILE=""
+for topology in "${TOPOLOGIES[@]}"; do
+    if [[ "$topology" == *_tls ]] && [ -z "$TLS_CA_FILE" ]; then
+        [ -n "${TLS_CA_CERTS:-}" ] || die "TLS_CA_CERTS must be set in $ENV_VARS_FILE for $topology"
+        TLS_CA_FILE="$(abs_path "$TLS_CA_CERTS")"
+        [ -f "$TLS_CA_FILE" ] || die "TLS_CA_CERTS file $TLS_CA_FILE not found"
+    fi
+done
 for topology in "${TOPOLOGIES[@]}"; do
     prefix="$(upper "$topology")"
     if [ $# -gt 0 ]; then
         SPECS=("$@")
     else
+        list="$(setting "${prefix}_INSTANCES")"
+        # An empty TLS list falls back to the list of the same topology without TLS
+        if [ -z "$list" ] && [[ "$topology" == *_tls ]]; then
+            list="$(setting "$(upper "${topology%_tls}")_INSTANCES")"
+        fi
         # Split the instance list on spaces
-        read -r -a LISTED <<<"$(setting "${prefix}_INSTANCES")"
+        read -r -a LISTED <<<"$list"
         SPECS=()
         for spec in ${LISTED[@]+"${LISTED[@]}"}; do
             [ "$ASYNC_WORKLOADS" = TRUE ] || [[ "$spec" != async:* ]] || continue
@@ -278,6 +319,7 @@ mkdir -p "$RUN_DIR"
     echo "test_app_commit: $(git -C "$REPO_DIR" rev-parse --short HEAD 2>/dev/null || echo unknown)"
     echo "redis_py: $(PYTHONPATH="$APP_PYTHONPATH" "$PYTHON" -c 'import redis; print(redis.__version__, redis.__file__)')"
     echo "address_variants: ${ADDRESS_VARIANTS:-none}"
+    echo "tls_ca_certs: ${TLS_CA_FILE:-none}"
     echo "async_workloads: $ASYNC_WORKLOADS"
     printf '%s\n' "${SPECS_INFO[@]}"
 } >"$RUN_DIR/run_info.txt"

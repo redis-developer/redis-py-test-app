@@ -539,6 +539,14 @@ The values are `internal-ip`, `internal-fqdn`, `external-ip`, `external-fqdn` an
 When the value is empty, redis-py detects the type from the host.
 The template uses `none` for standalone and leaves cluster empty.
 
+**TLS databases.**
+A Redis Enterprise database with TLS on rejects plain connections, so TLS runs against its own databases: the `standalone_tls` and `cluster_tls` topologies, set with `STANDALONE_TLS_*` and `CLUSTER_TLS_*`.
+Their instances connect with TLS and verify the server certificate with the CA file in `TLS_CA_CERTS`, for example the cluster's proxy certificate.
+The hostname check is on, except when the host is an IP address, which never matches the certificate name.
+For a cluster database checked by hostname, set `oss_cluster_api_preferred_endpoint_type` to `hostname`, so the cluster returns node names that match the certificate.
+`ALL_TOPOLOGIES` sets the topologies that `all` starts; without TLS databases, set it to `"standalone cluster"`.
+An empty `STANDALONE_TLS_INSTANCES` or `CLUSTER_TLS_INSTANCES` uses the list of the same topology without TLS.
+
 **3. Read the results.**
 Output goes to `<LOGS_ROOT>/<run id>/`:
 ```

@@ -59,13 +59,17 @@ RUN_ARGS="all"
 # the template can be added here. Keep the quotes around EOF: they keep
 # characters such as $ or ` in passwords as they are.
 #
-# Every address variant needs its HOST and PORT for both databases.
+# Every address variant needs its HOST and PORT for every database in
+# ALL_TOPOLOGIES (template default: standalone, cluster, standalone_tls and
+# cluster_tls). Without TLS databases, set ALL_TOPOLOGIES="standalone cluster".
 # Maintenance endpoint types (template defaults): "none" for standalone,
 # detected by redis-py for cluster.
 ENV_VARS_OVERRIDES=$(
     cat <<'EOF'
 STANDALONE_PASSWORD=''
 CLUSTER_PASSWORD=''
+STANDALONE_TLS_PASSWORD=''
+CLUSTER_TLS_PASSWORD=''
 
 ADDRESS_VARIANTS="private_ip external_ip private_hostname external_hostname"
 
@@ -87,7 +91,34 @@ CLUSTER_PRIVATE_HOSTNAME_PORT=""
 CLUSTER_EXTERNAL_HOSTNAME_HOST=""
 CLUSTER_EXTERNAL_HOSTNAME_PORT=""
 
+STANDALONE_TLS_PRIVATE_IP_HOST=""
+STANDALONE_TLS_PRIVATE_IP_PORT=""
+STANDALONE_TLS_EXTERNAL_IP_HOST=""
+STANDALONE_TLS_EXTERNAL_IP_PORT=""
+STANDALONE_TLS_PRIVATE_HOSTNAME_HOST=""
+STANDALONE_TLS_PRIVATE_HOSTNAME_PORT=""
+STANDALONE_TLS_EXTERNAL_HOSTNAME_HOST=""
+STANDALONE_TLS_EXTERNAL_HOSTNAME_PORT=""
+
+CLUSTER_TLS_PRIVATE_IP_HOST=""
+CLUSTER_TLS_PRIVATE_IP_PORT=""
+CLUSTER_TLS_EXTERNAL_IP_HOST=""
+CLUSTER_TLS_EXTERNAL_IP_PORT=""
+CLUSTER_TLS_PRIVATE_HOSTNAME_HOST=""
+CLUSTER_TLS_PRIVATE_HOSTNAME_PORT=""
+CLUSTER_TLS_EXTERNAL_HOSTNAME_HOST=""
+CLUSTER_TLS_EXTERNAL_HOSTNAME_PORT=""
+
 DURATION="300"
+EOF
+)
+
+# CA certificate (PEM) for the TLS databases, for example the cluster's proxy
+# certificate (proxy_cert from GET https://<cluster>:9443/v1/cluster/certificates).
+# It is written to amr_testing_scripts/tls_ca.pem and used as TLS_CA_CERTS.
+# Paste it between the EOF lines; leave it empty when there are no TLS databases.
+TLS_CA_CERT_PEM=$(
+    cat <<'EOF'
 EOF
 )
 
@@ -169,7 +200,10 @@ make install-deps-venv
 
 # 4. Settings file for run_instances.sh. It holds passwords, so only the
 # owner can read it.
-rm -f amr_testing_scripts/.env_vars
+rm -f amr_testing_scripts/.env_vars amr_testing_scripts/tls_ca.pem
+if [ -n "$TLS_CA_CERT_PEM" ]; then
+    echo "$TLS_CA_CERT_PEM" >amr_testing_scripts/tls_ca.pem
+fi
 (
     umask 077
     {
@@ -178,6 +212,9 @@ rm -f amr_testing_scripts/.env_vars
         echo "# Overrides from amr_testing_scripts/remote_run.sh"
         # The Makefile creates the venv in venv/
         echo 'PYTHON="venv/bin/python3"'
+        if [ -n "$TLS_CA_CERT_PEM" ]; then
+            echo 'TLS_CA_CERTS="amr_testing_scripts/tls_ca.pem"'
+        fi
         echo "$ENV_VARS_OVERRIDES"
     } >amr_testing_scripts/.env_vars
 )

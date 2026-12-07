@@ -5,8 +5,9 @@ Usage:
     python3 amr_testing_scripts/summarize_run.py <run folder>
     python3 amr_testing_scripts/summarize_run.py logs/runs/20261202_120000
 
-Instance folders are found under <run folder>/standalone/ and
-<run folder>/cluster/, directly or in one folder per address variant.
+Instance folders are found under <run folder>/<topology>/ for the standalone,
+cluster, standalone_tls and cluster_tls topologies, directly or in one folder
+per address variant.
 
 Each row comes from the instance folder:
     summary.json  commands, failures, throughput, latency, reconnections
@@ -32,6 +33,8 @@ from pathlib import Path
 # "Handling maintenance notification: NodeMigratingNotification(id=18, ..."
 NOTIFICATION = re.compile(r"Handling (?:maintenance|SMIGRATED) notification: (\w+)\(")
 LEVEL = re.compile(r" - (WARNING|ERROR) - ")
+
+TOPOLOGIES = ("standalone", "cluster", "standalone_tls", "cluster_tls")
 
 COLUMNS = (
     ("instance", 0),  # sized to the longest instance name
@@ -144,12 +147,12 @@ def main():
     # <topology>/<instance>/ or <topology>/<address variant>/<instance>/
     instance_dirs = sorted(
         command_file.parent
-        for topology in ("standalone", "cluster")
+        for topology in TOPOLOGIES
         for pattern in ("*/command.txt", "*/*/command.txt")
         for command_file in (run_dir / topology).glob(pattern)
     )
     if not instance_dirs:
-        sys.exit(f"no instance folders under {run_dir}/standalone or {run_dir}/cluster")
+        sys.exit(f"no instance folders under {run_dir}/{{{','.join(TOPOLOGIES)}}}")
 
     instances = [
         (instance_dir, *read_instance(instance_dir)) for instance_dir in instance_dirs
