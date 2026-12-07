@@ -1,32 +1,34 @@
 # Running the test app on a new machine
 
 This guide explains how to run many test app instances on a fresh Linux machine (apt or dnf based) against one Redis Enterprise environment.
-`remote_run.sh` does most of the work: you edit one file, copy it to the machine and run it.
+Two scripts do most of the work:
 
-On each run, `remote_run.sh` does these steps:
+- `remote_setup.sh` sets the machine up once. You edit it, copy it to the machine and run it. It does not start a run.
+- `remote_run.sh` starts runs. It is in the clone that the setup creates, and you can run it as often as you like.
+
+`remote_setup.sh` does these steps:
 
 1. Installs git and make when they are missing.
 2. Clones the repo into `WORK_DIR`, or updates the clone that is already there.
 3. Installs Python 3.11 when it is missing, then creates `venv/` and installs `requirements.txt` into it.
-4. Writes `amr_testing_scripts/.env_vars` from `.env_vars_template` and your overrides.
-5. Starts `amr_testing_scripts/run_instances.sh`.
+4. Writes the settings file `amr_testing_scripts/.env_vars` from `.env_vars_template` and your overrides, and the TLS CA file.
+   When the settings file is already there, it keeps it, so your edits on the machine survive.
 
-## 1. Make a private copy of the run script
+## 1. Make a private copy of the setup script
 
 You put passwords in this file, so edit a copy outside the repo.
 From the repo root:
 
 ```bash
-cp amr_testing_scripts/remote_run.sh ~/remote_run.sh
+cp amr_testing_scripts/remote_setup.sh ~/remote_setup.sh
 ```
 
-## 2. Edit the settings at the top of `~/remote_run.sh`
+## 2. Edit the settings at the top of `~/remote_setup.sh`
 
 | Setting | Value |
 |---|---|
 | `REPO_REF` | The branch or tag to run. The default is `main`. |
 | `WORK_DIR` | Where the repo is cloned on the machine. The default is `$HOME/redis-py-test-app`. |
-| `RUN_ARGS` | The `run_instances.sh` arguments. The default `all` starts every topology in `ALL_TOPOLOGIES`: standalone, cluster, standalone_tls and cluster_tls. |
 | `TLS_CA_CERT_PEM` | The CA certificate for the TLS databases. See [TLS](#tls). |
 | `INSTALL_PACKAGES` | Set to `0` to never install system packages. |
 
@@ -64,6 +66,9 @@ CLUSTER_EXTERNAL_HOSTNAME_PORT="<port>"
 DURATION="300"
 ```
 
+These values become the first version of the settings file on the machine.
+You can change any of them there later, between runs (step 6).
+
 ### Passwords
 
 - Set one password for each database: `STANDALONE_PASSWORD`, `CLUSTER_PASSWORD`, `STANDALONE_TLS_PASSWORD` and `CLUSTER_TLS_PASSWORD`.
@@ -75,7 +80,7 @@ DURATION="300"
 ### Addresses
 
 - Every variant in `ADDRESS_VARIANTS` needs a HOST and a PORT for every database in `ALL_TOPOLOGIES`.
-  If one is missing, the script stops before it starts any instance.
+  If one is missing, the run stops before it starts any instance.
 - To test fewer variants, remove them from `ADDRESS_VARIANTS`.
 
 ### TLS
@@ -111,29 +116,42 @@ Add these lines to `ENV_VARS_OVERRIDES` when you need them:
 | `OTEL_ENDPOINT="<collector host>:4317"` | Sends metrics to an OpenTelemetry collector. Without a collector, each instance takes about 15 s longer to exit. |
 | Any other setting | Every setting from `.env_vars_template` can be added, for example `KEY_RANGE`, `VALUE_SIZE`, `THREADS_PER_CLIENT` or `SOCKET_TIMEOUT`. |
 
-## 3. Copy the script to the machine
+## 3. Set up the machine
+
+Copy the setup script to the machine:
 
 ```bash
-scp ~/remote_run.sh <host>:
+scp ~/remote_setup.sh <host>:
 ```
 
 ```bash
-ssh <host> chmod +x remote_run.sh
+ssh <host> chmod +x remote_setup.sh
 ```
 
-## 4. Start the run
+Run it:
 
 ```bash
-ssh -t <host> 'DETACH=1 RUN_ID=<run_name> ./remote_run.sh'
+ssh -t <host> ./remote_setup.sh
 ```
 
-- The first run installs git, make and Python 3.11 when they are missing, so it can ask for your sudo password. `-t` lets it ask.
+- The first setup installs git, make and Python 3.11 when they are missing, so it can ask for your sudo password. `-t` lets it ask.
+- At the end it prints the settings file path and the commands that start a run.
+
+## 4. Start a run
+
+```bash
+ssh <host> 'DETACH=1 RUN_ID=<run_name> redis-py-test-app/amr_testing_scripts/remote_run.sh'
+```
+
+- Without arguments, the run starts every topology in `ALL_TOPOLOGIES`.
+  To run less, pass the `run_instances.sh` arguments, for example `cluster_tls`, or `cluster async:basic_rw:3`.
 - With `DETACH=1`, the instances run in the background and keep running after you log out.
   The script prints the log path and a `kill -TERM <pid>` command that stops the run. Save both.
 - The run id names the results folder and the log. It always starts with the start time.
   `RUN_ID` adds a name after it: `RUN_ID=failover_1` gives a run id such as `20261207_164512_failover_1`.
   Without `RUN_ID`, the run id is only the start time.
 - The script prints the run id. Use it as `<run_id>` in the commands below.
+- Every run gets its own run id, folder and log, so you can start the next run when one ends, or several at once.
 
 Follow the progress:
 
@@ -150,7 +168,38 @@ Trigger the operation while the instances run.
 2. Run the commands for the effect and the trigger that you want to test, as `sudo -in rladmin <command>`.
 3. After maintenance mode, also run the cleanup at the end of `rladmin_commands.md`.
 
-## 6. Read the results
+## 6. Change the settings between runs
+
+Each run reads `redis-py-test-app/amr_testing_scripts/.env_vars` on the machine when it starts.
+Edit it to change the next run; runs that are already going are not affected.
+
+```bash
+ssh -t <host> nano redis-py-test-app/amr_testing_scripts/.env_vars
+```
+
+The overrides from `remote_setup.sh` are at the end of the file, and the last value of a setting wins.
+For example, change `DURATION`, `ADDRESS_VARIANTS`, `ASYNC_WORKLOADS` or an instance list, then start the next run (step 4).
+
+To keep several setups side by side, copy the file, edit the copy and pass it as `ENV_VARS_FILE`:
+
+```bash
+ssh <host> cp redis-py-test-app/amr_testing_scripts/.env_vars redis-py-test-app/amr_testing_scripts/.env_vars_long
+```
+
+```bash
+ssh <host> 'ENV_VARS_FILE=amr_testing_scripts/.env_vars_long DETACH=1 RUN_ID=long redis-py-test-app/amr_testing_scripts/remote_run.sh'
+```
+
+Files named `.env_vars*` are ignored by git, so the copies do not block the next setup.
+
+To go back to the values in `~/remote_setup.sh`, copy it to the machine again (step 3) and rewrite the settings file.
+The old file is kept as `.env_vars.bak`:
+
+```bash
+ssh -t <host> REWRITE_ENV_VARS=1 ./remote_setup.sh
+```
+
+## 7. Read the results
 
 The run stops by itself after `DURATION`.
 At the end, the log has a summary table with one row per instance.
@@ -191,22 +240,21 @@ Each instance writes to its own folder, `<topology>/<variant>/<NN>_<sync|async>_
 | `command.txt` | App command line |
 | `exit_code` | App exit code |
 
-## 7. Run again
+## 8. Update the test app
 
-Run step 4 again with a new `RUN_ID`.
-The script updates the clone and installs only what changed.
-
-To change a setting, edit `~/remote_run.sh`, then copy it again (step 3).
+To get a newer version of the branch, run the setup again (step 3).
+It updates the clone and installs only what changed, and keeps your settings file.
 
 ## Troubleshooting
 
 | Problem | Fix |
 |---|---|
 | The clone fails with an authentication error | `REPO_URL` uses HTTPS. For a private repo, set `REPO_URL` to the SSH URL and connect with `ssh -A` so the machine can use your SSH key. |
-| `<WORK_DIR> has local changes` | Files in the clone on the machine were edited. Commit or discard the changes. `amr_testing_scripts/.env_vars` is ignored by git, so it does not count. |
+| `<WORK_DIR> has local changes` | Files in the clone on the machine were edited. Commit or discard the changes. Files named `.env_vars*` are ignored by git, so they do not count. |
+| `.env_vars not found; run remote_setup.sh first` | The machine is not set up yet, or `ENV_VARS_FILE` points at a missing file. Run step 3 or fix the path. |
 | `<TOPOLOGY>_<VARIANT>_HOST and ..._PORT must be set` | A variant in `ADDRESS_VARIANTS` has no HOST or PORT. Add them or remove the variant. |
 | `TLS_CA_CERTS must be set` | `ALL_TOPOLOGIES` has a TLS topology but `TLS_CA_CERT_PEM` is empty. Paste the CA certificate, or remove the TLS topologies. |
 | `<TOPOLOGY>_INSTANCES has only async instances` | Set `ASYNC_WORKLOADS="TRUE"` or add sync instances to the list. |
 
-The generated `amr_testing_scripts/.env_vars` on the machine holds the passwords.
+The settings file on the machine holds the passwords.
 Only your user can read it.

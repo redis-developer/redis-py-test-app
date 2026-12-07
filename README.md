@@ -572,8 +572,12 @@ redis-py logs maintenance notifications only at `DEBUG`, so keep `LOG_LEVEL=DEBU
 
 ### Running on a remote machine
 
-`amr_testing_scripts/remote_run.sh` does all of the above on a fresh machine.
-It needs no repo next to it, so you can copy the script alone.
+Two scripts cover a fresh machine:
+
+- `amr_testing_scripts/remote_setup.sh` sets the machine up and writes the settings file. It does not start a run.
+- `amr_testing_scripts/remote_run.sh`, in the clone that the setup creates, starts runs. Run it as often as you like.
+
+`remote_setup.sh` needs no repo next to it, so you can copy the script alone.
 When git or make is missing, it installs them with apt or dnf.
 It then runs `make install-python311` and `make install-deps-venv`.
 Installing system packages needs root or sudo.
@@ -584,20 +588,28 @@ Set `INSTALL_PACKAGES="0"` to never install system packages.
 Some Ubuntu releases have no final Python 3.11 package, for example 22.04 and 24.04.
 On those it installs Python 3.11 from the deadsnakes PPA.
 
-**1. Edit the settings at the top of the script.**
-Set the endpoints and passwords in `ENV_VARS_OVERRIDES`.
+**1. Edit the settings at the top of `remote_setup.sh`.**
+Set the endpoints and passwords in `ENV_VARS_OVERRIDES`, and the TLS CA certificate in `TLS_CA_CERT_PEM`.
 Any other `.env_vars_template` setting can be added there too.
-You can also change the repo branch (`REPO_REF`), the clone folder (`WORK_DIR`) and the default `run_instances.sh` arguments (`RUN_ARGS`).
+You can also change the repo branch (`REPO_REF`) and the clone folder (`WORK_DIR`).
 redis-py is installed at the version pinned in `requirements.txt` on that branch.
 
 **2. Copy it to the machine and run it:**
 ```bash
-scp amr_testing_scripts/remote_run.sh <host>:
-ssh <host> ./remote_run.sh                                  # RUN_ARGS (default "all": standalone and cluster lists)
-ssh <host> ./remote_run.sh cluster async:basic_rw:3         # other run_instances.sh arguments
-ssh <host> 'DETACH=1 RUN_ID=failover_1 ./remote_run.sh all' # in the background, survives logout
+scp amr_testing_scripts/remote_setup.sh <host>:
+ssh -t <host> ./remote_setup.sh
 ```
-Each run clones the repo, or updates an existing clone, installs `requirements.txt` into `<WORK_DIR>/venv`, writes `<WORK_DIR>/amr_testing_scripts/.env_vars` and starts `amr_testing_scripts/run_instances.sh`.
+It clones the repo, or updates an existing clone, installs `requirements.txt` into `<WORK_DIR>/venv` and writes `<WORK_DIR>/amr_testing_scripts/.env_vars`.
+Running it again keeps an existing `.env_vars`, so edits made on the machine survive; `REWRITE_ENV_VARS=1` rewrites it from the script settings and keeps the old file as `.env_vars.bak`.
+
+**3. Start runs:**
+```bash
+ssh <host> 'DETACH=1 RUN_ID=failover_1 redis-py-test-app/amr_testing_scripts/remote_run.sh'             # all, in the background
+ssh <host> 'DETACH=1 RUN_ID=tls redis-py-test-app/amr_testing_scripts/remote_run.sh cluster_tls'       # one topology
+ssh <host> redis-py-test-app/amr_testing_scripts/remote_run.sh cluster async:basic_rw:3                 # in the foreground
+```
+Each run reads `<WORK_DIR>/amr_testing_scripts/.env_vars` when it starts, so edit it between runs to change the next one.
+For another setup side by side, copy it (for example to `.env_vars_long`) and pass `ENV_VARS_FILE=amr_testing_scripts/.env_vars_long`.
 With `DETACH=1` the output goes to `<WORK_DIR>/logs/remote_run_<run id>.log`, and the script prints a `kill -TERM <pid>` command that stops all instances gracefully.
 
 ## Manual Installation
