@@ -1,9 +1,12 @@
 #!/usr/bin/env python3
-"""Print one row per app instance of a scripts/run_instances.sh run.
+"""Print one row per app instance of an amr_testing_scripts/run_instances.sh run.
 
 Usage:
-    python3 scripts/summarize_run.py <run folder>
-    python3 scripts/summarize_run.py logs/runs/20261202_120000
+    python3 amr_testing_scripts/summarize_run.py <run folder>
+    python3 amr_testing_scripts/summarize_run.py logs/runs/20261202_120000
+
+Instance folders are found under <run folder>/standalone/ and
+<run folder>/cluster/, directly or in one folder per address variant.
 
 Each row comes from the instance folder:
     summary.json  commands, failures, throughput, latency, reconnections
@@ -52,7 +55,7 @@ def scan_log(log_file: Path) -> tuple[Counter, Counter]:
     return levels, notifications
 
 
-def row(instance_dir: Path) -> tuple[list[str], Counter]:
+def row(run_dir: Path, instance_dir: Path) -> tuple[list[str], Counter]:
     summary_file = instance_dir / "summary.json"
     summary = json.loads(summary_file.read_text()) if summary_file.exists() else {}
     exit_file = instance_dir / "exit_code"
@@ -68,7 +71,7 @@ def row(instance_dir: Path) -> tuple[list[str], Counter]:
         return "-" if v is None else f"{v:,}" if isinstance(v, int) else str(v)
 
     cells = [
-        f"{instance_dir.parent.name}/{instance_dir.name}",
+        instance_dir.relative_to(run_dir).as_posix(),
         exit_code,
         value("total_commands_count"),
         value("failed_commands_count"),
@@ -87,16 +90,18 @@ def main():
     if len(sys.argv) != 2:
         sys.exit(__doc__)
     run_dir = Path(sys.argv[1])
+    # run_instances.sh writes command.txt first in every instance folder:
+    # <topology>/<instance>/ or <topology>/<address variant>/<instance>/
     instance_dirs = sorted(
-        d
+        command_file.parent
         for topology in ("standalone", "cluster")
-        for d in (run_dir / topology).glob("*")
-        if d.is_dir()
+        for pattern in ("*/command.txt", "*/*/command.txt")
+        for command_file in (run_dir / topology).glob(pattern)
     )
     if not instance_dirs:
         sys.exit(f"no instance folders under {run_dir}/standalone or {run_dir}/cluster")
 
-    rows = [row(instance_dir) for instance_dir in instance_dirs]
+    rows = [row(run_dir, instance_dir) for instance_dir in instance_dirs]
     widths = [width for _, width in COLUMNS]
     widths[0] = max(len("instance"), *(len(cells[0]) for cells, _ in rows))
 

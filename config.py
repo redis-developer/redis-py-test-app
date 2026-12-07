@@ -122,6 +122,9 @@ class RedisConnectionConfig:
         True  # Can be True, False, or 'auto'
     )
     maintenance_relaxed_timeout: Optional[float] = None
+    # An EndpointType value such as "internal-ip" or "none"; None lets redis-py
+    # detect it from the connection host
+    maintenance_endpoint_type: Optional[str] = None
 
 
 @dataclass

@@ -16,7 +16,7 @@ A high-performance Redis load testing application built with Python and redis-py
 
 ### Prerequisites
 
-- **Python 3.10+** with pip
+- **Python 3.11+** with pip (`make install-python311` installs it)
 - **Redis server** running (localhost:6379 by default)
 - **Redis Metrics Stack** (optional, for observability - separate repository)
 
@@ -491,33 +491,48 @@ python main.py run \
 
 ## Running Many Instances Against One Environment
 
-`scripts/run_instances.sh` starts several sync and async app instances in parallel against one Redis Enterprise environment.
+`amr_testing_scripts/run_instances.sh` starts several sync and async app instances in parallel against one Redis Enterprise environment.
 Each instance gets its own output folder, so you can see what happened where.
 
 **1. Configure the environment once:**
 ```bash
-cp .env_vars_template .env_vars   # .env_vars is git-ignored
+cp amr_testing_scripts/.env_vars_template amr_testing_scripts/.env_vars   # .env_vars is git-ignored
 # Fill in PYTHON, the STANDALONE_* and CLUSTER_* endpoints, and LOGS_ROOT.
 ```
-`.env_vars_template` lists every setting with a short description.
+`amr_testing_scripts/.env_vars_template` lists every setting with a short description.
 Settings left empty fall back to the app's defaults.
 
 **2. Start instances:**
 ```bash
 # The instance lists from .env_vars (STANDALONE_INSTANCES, CLUSTER_INSTANCES)
-scripts/run_instances.sh standalone
-scripts/run_instances.sh cluster
-scripts/run_instances.sh all
+amr_testing_scripts/run_instances.sh standalone
+amr_testing_scripts/run_instances.sh cluster
+amr_testing_scripts/run_instances.sh all
 
 # Instances given on the command line: <sync|async>:<workload profile>[:<count>]
-scripts/run_instances.sh cluster async:basic_rw:3 sync:high_throughput
+amr_testing_scripts/run_instances.sh cluster async:basic_rw:3 sync:high_throughput
 
 # Group two invocations (e.g. from two terminals) in one run folder
-RUN_ID=failover_1 scripts/run_instances.sh standalone
-RUN_ID=failover_1 scripts/run_instances.sh cluster
+RUN_ID=failover_1 amr_testing_scripts/run_instances.sh standalone
+RUN_ID=failover_1 amr_testing_scripts/run_instances.sh cluster
 ```
+The async entries of the instance lists start only with `ASYNC_WORKLOADS="TRUE"` in `.env_vars`.
+Instances given on the command line always start.
 The instances run for `DURATION` seconds, or until you press Ctrl-C when `DURATION` is empty.
 Ctrl-C stops all instances gracefully.
+
+**Address variants.**
+To connect to one database through several addresses, set `ADDRESS_VARIANTS`, for example `"private_ip external_ip private_hostname external_hostname"`.
+Each instance list then starts once per variant, all in parallel.
+Each variant connects to its own `<TOPOLOGY>_<VARIANT>_HOST` and `<TOPOLOGY>_<VARIANT>_PORT`, for example `CLUSTER_PRIVATE_IP_HOST`.
+The password, extra arguments and endpoint type of the topology apply to every variant.
+Output goes to `<topology>/<variant>/` in the run folder.
+
+**Maintenance endpoint type.**
+`STANDALONE_MAINT_ENDPOINT_TYPE` and `CLUSTER_MAINT_ENDPOINT_TYPE` set the endpoint type that redis-py requests for maintenance notifications (`--maintenance-endpoint-type`).
+The values are `internal-ip`, `internal-fqdn`, `external-ip`, `external-fqdn` and `none`.
+When the value is empty, redis-py detects the type from the host.
+The template uses `none` for standalone and leaves cluster empty.
 
 **3. Read the results.**
 Output goes to `<LOGS_ROOT>/<RUN_ID>/`:
@@ -532,13 +547,44 @@ standalone/01_sync_basic_rw/
 standalone/02_async_basic_rw/
 cluster/01_sync_basic_rw/
 ...
+cluster/private_ip/01_sync_basic_rw/   with ADDRESS_VARIANTS
 ```
 When all instances have stopped, the script prints a table with one row per instance: exit code, commands, failures, throughput, latency, reconnections, WARNING/ERROR counts, and the maintenance notifications redis-py handled.
 To print it again, or while instances are still running:
 ```bash
-python3 scripts/summarize_run.py logs/runs/<RUN_ID>
+python3 amr_testing_scripts/summarize_run.py logs/runs/<RUN_ID>
 ```
 redis-py logs maintenance notifications only at `DEBUG`, so keep `LOG_LEVEL=DEBUG` to see them.
+
+### Running on a remote machine
+
+`amr_testing_scripts/remote_run.sh` does all of the above on a fresh machine.
+It needs no repo next to it, so you can copy the script alone.
+When git or make is missing, it installs them with apt or dnf.
+It then runs `make install-python311` and `make install-deps-venv`.
+Installing system packages needs root or sudo.
+All Python packages go into the `venv/` virtualenv; the system Python is left unchanged.
+Set `INSTALL_PACKAGES="0"` to never install system packages.
+
+`make install-python311` installs Python 3.11 when it is missing, with apt (Debian, Ubuntu), dnf (RHEL, Rocky, Fedora) or Homebrew (macOS).
+Some Ubuntu releases have no final Python 3.11 package, for example 22.04 and 24.04.
+On those it installs Python 3.11 from the deadsnakes PPA.
+
+**1. Edit the settings at the top of the script.**
+Set the endpoints and passwords in `ENV_VARS_OVERRIDES`.
+Any other `.env_vars_template` setting can be added there too.
+You can also change the repo branch (`REPO_REF`), the clone folder (`WORK_DIR`) and the default `run_instances.sh` arguments (`RUN_ARGS`).
+redis-py is installed at the version pinned in `requirements.txt` on that branch.
+
+**2. Copy it to the machine and run it:**
+```bash
+scp amr_testing_scripts/remote_run.sh <host>:
+ssh <host> ./remote_run.sh                                  # RUN_ARGS (default "all": standalone and cluster lists)
+ssh <host> ./remote_run.sh cluster async:basic_rw:3         # other run_instances.sh arguments
+ssh <host> 'DETACH=1 RUN_ID=failover_1 ./remote_run.sh all' # in the background, survives logout
+```
+Each run clones the repo, or updates an existing clone, installs `requirements.txt` into `<WORK_DIR>/venv`, writes `<WORK_DIR>/amr_testing_scripts/.env_vars` and starts `amr_testing_scripts/run_instances.sh`.
+With `DETACH=1` the output goes to `<WORK_DIR>/logs/remote_run_<RUN_ID>.log`, and the script prints a `kill -TERM <pid>` command that stops all instances gracefully.
 
 ## Manual Installation
 

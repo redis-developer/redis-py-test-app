@@ -1,7 +1,6 @@
 # install redis-py from branch ps_oss_hitless_add_pubsub_tests
-git+https://github.com/redis/redis-py.git@master#egg=redis
-#redis==7.1.0
-#redis==6.4.0
+#git+https://github.com/redis/redis-py.git@master#egg=redis
+redis==8.2.1b2
 click>=8.0.0
 prometheus-client>=0.16.0
 aioredis>=2.0.0

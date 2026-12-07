@@ -270,6 +270,14 @@ def describe_profile(profile_name):
     help="Relaxedimeout during maintenance events",
 )
 @click.option(
+    "--maintenance-endpoint-type",
+    default=lambda: get_env_or_default("REDIS_MAINT_ENDPOINT_TYPE", None),
+    type=click.Choice(
+        ["internal-ip", "internal-fqdn", "external-ip", "external-fqdn", "none"]
+    ),
+    help="Endpoint type requested for maintenance notifications; unset lets redis-py detect it from the host",
+)
+@click.option(
     "--protocol",
     type=int,
     default=lambda: get_env_or_default("REDIS_PROTOCOL", 3, int),
@@ -595,6 +603,7 @@ def _build_config_from_args(kwargs) -> RunnerConfig:
         client_retry_attempts=kwargs["client_retry_attempts"],
         maintenance_notifications_enabled=kwargs["maintenance_notifications_enabled"],
         maintenance_relaxed_timeout=kwargs["maintenance_relaxed_timeout"],
+        maintenance_endpoint_type=kwargs["maintenance_endpoint_type"],
     )
 
     # Build workload config

@@ -13,7 +13,7 @@ from redis.asyncio.cluster import (
     ClusterNode as AsyncClusterNode,
     RedisCluster as AsyncRedisCluster,
 )
-from redis.maint_notifications import MaintNotificationsConfig
+from redis.maint_notifications import EndpointType, MaintNotificationsConfig
 from redis.retry import Retry
 from redis.asyncio.retry import Retry as AsyncRetry
 from redis.backoff import ExponentialWithJitterBackoff
@@ -168,7 +168,8 @@ def _build_maint_notifications_config(
     Leaving the config out would not disable the feature:
     with RESP3, redis-py then applies its default config.
 
-    `relaxed_timeout` is passed only when it is set.
+    `relaxed_timeout` and `endpoint_type` are passed only when they are set.
+    Without `endpoint_type`, redis-py detects it from the connection host.
     """
     if config.maintenance_notifications_enabled is False:
         return MaintNotificationsConfig(enabled=False)
@@ -179,6 +180,10 @@ def _build_maint_notifications_config(
     if config.maintenance_relaxed_timeout is not None:
         maintenance_config_kwargs["relaxed_timeout"] = (
             config.maintenance_relaxed_timeout
+        )
+    if config.maintenance_endpoint_type is not None:
+        maintenance_config_kwargs["endpoint_type"] = EndpointType(
+            config.maintenance_endpoint_type
         )
     return MaintNotificationsConfig(**maintenance_config_kwargs)
 
