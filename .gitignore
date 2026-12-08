@@ -35,8 +35,9 @@ config.yaml
 # and its copies and backups, which also hold passwords
 .env_vars*
 !.env_vars_template
-# CA certificate that amr_testing_scripts/remote_setup.sh writes for the TLS databases
-amr_testing_scripts/tls_ca.pem
+
+# Personal scripts from earlier experiments, kept out of the repo
+local_experiments/
 
 # IDE
 .idea/

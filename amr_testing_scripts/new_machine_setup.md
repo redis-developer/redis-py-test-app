@@ -1,260 +1,266 @@
-# Running the test app on a new machine
+# Running the AMR tests
 
-This guide explains how to run many test app instances on a fresh Linux machine (apt or dnf based) against one Redis Enterprise environment.
-Two scripts do most of the work:
+The tests run many test app instances in parallel against one database, for a given number of seconds.
+There are four test types, one per database:
 
-- `remote_setup.sh` sets the machine up once. You edit it, copy it to the machine and run it. It does not start a run.
-- `remote_run.sh` starts runs. It is in the clone that the setup creates, and you can run it as often as you like.
+| Test type | Database |
+|---|---|
+| `standalone` | Standalone database (one proxy endpoint), no TLS |
+| `standalone_tls` | Standalone database with TLS |
+| `cluster` | Database with the OSS cluster API, no TLS |
+| `cluster_tls` | Database with the OSS cluster API and TLS |
 
-`remote_setup.sh` does these steps:
+Each test type runs on its own, so the databases can be in different clusters.
+All settings are in one file, `amr_testing_scripts/.env_vars`, with one section per test type.
+You fill in only the sections of the test types you run.
 
-1. Installs git and make when they are missing.
-2. Clones the repo into `WORK_DIR`, or updates the clone that is already there.
-3. Installs Python 3.11 when it is missing, then creates `venv/` and installs `requirements.txt` into it.
-4. Writes the settings file `amr_testing_scripts/.env_vars` from `.env_vars_template` and your overrides, and the TLS CA file.
-   When the settings file is already there, it keeps it, so your edits on the machine survive.
+## 1. Initial setup
 
-## 1. Make a private copy of the setup script
+Do this once per machine.
+The machine needs git, make and network access to the databases.
+Linux with apt or dnf, and macOS with Homebrew, are supported.
 
-You put passwords in this file, so edit a copy outside the repo.
-From the repo root:
+Clone the repo:
 
 ```bash
-cp amr_testing_scripts/remote_setup.sh ~/remote_setup.sh
+git clone --branch ps_add_amr_testing_scripts https://github.com/redis-developer/redis-py-test-app.git
 ```
 
-## 2. Edit the settings at the top of `~/remote_setup.sh`
+```bash
+cd redis-py-test-app
+```
 
-| Setting | Value |
-|---|---|
-| `REPO_REF` | The branch or tag to run. The default is `main`. |
-| `WORK_DIR` | Where the repo is cloned on the machine. The default is `$HOME/redis-py-test-app`. |
-| `TLS_CA_CERT_PEM` | The CA certificate for the TLS databases. See [TLS](#tls). |
-| `INSTALL_PACKAGES` | Set to `0` to never install system packages. |
-
-Then fill in `ENV_VARS_OVERRIDES`, between `cat <<'EOF'` and `EOF`:
+Install Python 3.11 when it is missing. This can ask for your sudo password:
 
 ```bash
-STANDALONE_PASSWORD='<standalone db password>'
-CLUSTER_PASSWORD='<cluster db password>'
-STANDALONE_TLS_PASSWORD='<standalone TLS db password>'
-CLUSTER_TLS_PASSWORD='<cluster TLS db password>'
+make install-python311
+```
 
-ADDRESS_VARIANTS="private_ip external_ip private_hostname external_hostname"
+Create the virtualenv in `venv/` and install the dependencies, including the pinned redis-py version:
 
+```bash
+make install-deps-venv
+```
+
+Create the settings file. It holds passwords, so only you can read it, and git ignores it:
+
+```bash
+cp amr_testing_scripts/.env_vars_template amr_testing_scripts/.env_vars && chmod 600 amr_testing_scripts/.env_vars
+```
+
+### The settings file
+
+**Every setting in this guide goes in `amr_testing_scripts/.env_vars`. Open it in any text editor.**
+
+The file has one section per test type. Each test type below names the settings to fill in.
+
+Rules for the file:
+
+- The script reads the file as shell code: write `NAME="value"` with no spaces around `=`.
+- Put passwords in single quotes, for example `STANDALONE_PASSWORD='abc$123'`. Then characters such as `$` stay as they are.
+- A value left empty falls back to the app's default.
+
+### Common settings
+
+The `Common` section at the top applies to every test type. The defaults work, so change them only when needed.
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `ADDRESS_VARIANTS` | `private_ip external_ip private_hostname external_hostname` | Every test runs once per variant, all variants in parallel. Each variant connects to its own HOST and PORT, set per test type. A variant without a HOST or PORT is skipped, so fill in only the addresses you have. |
+| `INSTANCES` | `sync:basic_rw sync:high_throughput` | The instances that every test starts for each variant. |
+| `PYTHON` | `venv/bin/python3` | The virtualenv from the setup. |
+
+Further down, the `App settings` section has these:
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `SOCKET_TIMEOUT` | `0.4` | Seconds. Set `"2"` when the machine is far from the databases: on a slow link, client creation can time out. |
+| `MAINT_NOTIFICATIONS_ENABLED` | `auto` | `auto` uses maintenance notifications when the server supports them. `True` fails at startup when it does not. |
+
+## 2. Standalone
+
+Fill in the `Standalone` section of `amr_testing_scripts/.env_vars`:
+
+```bash
+STANDALONE_PASSWORD='<password>'
 STANDALONE_PRIVATE_IP_HOST="<private ip>"
 STANDALONE_PRIVATE_IP_PORT="<port>"
 STANDALONE_EXTERNAL_IP_HOST="<external ip>"
 STANDALONE_EXTERNAL_IP_PORT="<port>"
-STANDALONE_PRIVATE_HOSTNAME_HOST="<internal fqdn>"
+STANDALONE_PRIVATE_HOSTNAME_HOST="<internal hostname>"
 STANDALONE_PRIVATE_HOSTNAME_PORT="<port>"
-STANDALONE_EXTERNAL_HOSTNAME_HOST="<external fqdn>"
+STANDALONE_EXTERNAL_HOSTNAME_HOST="<external hostname>"
 STANDALONE_EXTERNAL_HOSTNAME_PORT="<port>"
+```
 
+Leave the addresses you do not have empty; their instances are skipped.
+`STANDALONE_MAINT_ENDPOINT_TYPE` stays `none`.
+
+Run the test. The number is the duration in seconds:
+
+```bash
+amr_testing_scripts/run_instances.sh standalone 300
+```
+
+## 3. Standalone with TLS
+
+Fill in the `Standalone with TLS` section:
+
+```bash
+STANDALONE_TLS_PASSWORD='<password>'
+STANDALONE_TLS_PRIVATE_IP_HOST="<private ip>"
+STANDALONE_TLS_PRIVATE_IP_PORT="<port>"
+STANDALONE_TLS_EXTERNAL_IP_HOST="<external ip>"
+STANDALONE_TLS_EXTERNAL_IP_PORT="<port>"
+STANDALONE_TLS_PRIVATE_HOSTNAME_HOST="<internal hostname>"
+STANDALONE_TLS_PRIVATE_HOSTNAME_PORT="<port>"
+STANDALONE_TLS_EXTERNAL_HOSTNAME_HOST="<external hostname>"
+STANDALONE_TLS_EXTERNAL_HOSTNAME_PORT="<port>"
+```
+
+Then set `TLS_CA_CERTS` in the `TLS` section, as described in [TLS certificates](#tls-certificates).
+
+Run the test:
+
+```bash
+amr_testing_scripts/run_instances.sh standalone_tls 300
+```
+
+## 4. Cluster
+
+Fill in the `Cluster` section. This is the database with the OSS cluster API:
+
+```bash
+CLUSTER_PASSWORD='<password>'
 CLUSTER_PRIVATE_IP_HOST="<private ip>"
 CLUSTER_PRIVATE_IP_PORT="<port>"
 CLUSTER_EXTERNAL_IP_HOST="<external ip>"
 CLUSTER_EXTERNAL_IP_PORT="<port>"
-CLUSTER_PRIVATE_HOSTNAME_HOST="<internal fqdn>"
+CLUSTER_PRIVATE_HOSTNAME_HOST="<internal hostname>"
 CLUSTER_PRIVATE_HOSTNAME_PORT="<port>"
-CLUSTER_EXTERNAL_HOSTNAME_HOST="<external fqdn>"
+CLUSTER_EXTERNAL_HOSTNAME_HOST="<external hostname>"
 CLUSTER_EXTERNAL_HOSTNAME_PORT="<port>"
-
-# The same 8 lines for each TLS database:
-# STANDALONE_TLS_<VARIANT>_HOST / _PORT and CLUSTER_TLS_<VARIANT>_HOST / _PORT
-
-DURATION="300"
 ```
 
-These values become the first version of the settings file on the machine.
-You can change any of them there later, between runs (step 6).
+The address is where the client starts. The cluster then tells the client which node addresses to use.
+`CLUSTER_MAINT_ENDPOINT_TYPE` stays empty, so redis-py detects it.
 
-### Passwords
-
-- Set one password for each database: `STANDALONE_PASSWORD`, `CLUSTER_PASSWORD`, `STANDALONE_TLS_PASSWORD` and `CLUSTER_TLS_PASSWORD`.
-- All address variants of a topology use that topology's password, because the variants are different addresses of the same database.
-- Keep the single quotes around the passwords, and keep the quotes around `'EOF'`. Then characters such as `$` and `` ` `` in a password stay as they are.
-- Each instance gets its password in the `REDIS_PASSWORD` environment variable. The password does not appear in `command.txt` or in `ps`.
-- The app authenticates as the `default` user. Named ACL users are not supported.
-
-### Addresses
-
-- Every variant in `ADDRESS_VARIANTS` needs a HOST and a PORT for every database in `ALL_TOPOLOGIES`.
-  If one is missing, the run stops before it starts any instance.
-- To test fewer variants, remove them from `ADDRESS_VARIANTS`.
-
-### TLS
-
-A Redis Enterprise database with TLS on rejects plain connections, so TLS runs against two more databases: `standalone_tls` and `cluster_tls`.
-
-- Their instances connect with TLS and verify the server certificate.
-- The hostname check is on, except when the host is an IP address, which never matches the certificate name.
-- For the cluster TLS database, set `oss_cluster_api_preferred_endpoint_type` to `hostname`.
-  The cluster then returns node names that match the certificate.
-
-Paste the CA certificate into `TLS_CA_CERT_PEM`, between its `cat <<'EOF'` and `EOF` lines.
-The cluster's proxy certificate works as the CA. To print it:
+Run the test:
 
 ```bash
-curl -sk -u '<cluster user>:<cluster password>' https://<cluster fqdn>:9443/v1/cluster/certificates | python3 -c 'import json, sys; print(json.load(sys.stdin)["proxy_cert"])'
+amr_testing_scripts/run_instances.sh cluster 300
 ```
 
-Without TLS databases, leave `TLS_CA_CERT_PEM` empty and add `ALL_TOPOLOGIES="standalone cluster"` to `ENV_VARS_OVERRIDES`.
+## 5. Cluster with TLS
 
-### Duration
-
-`DURATION` is in seconds.
-Make it long enough to cover the maintenance operation that you trigger in step 5.
-
-### Optional settings
-
-Add these lines to `ENV_VARS_OVERRIDES` when you need them:
-
-| Line | Effect |
-|---|---|
-| `ASYNC_WORKLOADS="TRUE"` | Also starts the async instances. With 4 topologies and 4 variants, this starts 64 instances instead of 32. |
-| `OTEL_ENDPOINT="<collector host>:4317"` | Sends metrics to an OpenTelemetry collector. Without a collector, each instance takes about 15 s longer to exit. |
-| Any other setting | Every setting from `.env_vars_template` can be added, for example `KEY_RANGE`, `VALUE_SIZE`, `THREADS_PER_CLIENT` or `SOCKET_TIMEOUT`. |
-
-## 3. Set up the machine
-
-Copy the setup script to the machine:
+Fill in the `Cluster with TLS` section:
 
 ```bash
-scp ~/remote_setup.sh <host>:
+CLUSTER_TLS_PASSWORD='<password>'
+CLUSTER_TLS_PRIVATE_IP_HOST="<private ip>"
+CLUSTER_TLS_PRIVATE_IP_PORT="<port>"
+CLUSTER_TLS_EXTERNAL_IP_HOST="<external ip>"
+CLUSTER_TLS_EXTERNAL_IP_PORT="<port>"
+CLUSTER_TLS_PRIVATE_HOSTNAME_HOST="<internal hostname>"
+CLUSTER_TLS_PRIVATE_HOSTNAME_PORT="<port>"
+CLUSTER_TLS_EXTERNAL_HOSTNAME_HOST="<external hostname>"
+CLUSTER_TLS_EXTERNAL_HOSTNAME_PORT="<port>"
 ```
+
+Then set `TLS_CA_CERTS`, as described in [TLS certificates](#tls-certificates).
+
+Run the test:
 
 ```bash
-ssh <host> chmod +x remote_setup.sh
+amr_testing_scripts/run_instances.sh cluster_tls 300
 ```
 
-Run it:
+### TLS certificates
+
+The TLS test types verify the server certificate.
+The hostname check is on, except for an IP address, which never matches the certificate name.
+
+`TLS_CA_CERTS` in the `TLS` section of the settings file tells the test which CA to trust:
+
+- **Public certificate, for example Azure Managed Redis:** leave `TLS_CA_CERTS` empty. The test then uses the system CA store.
+  If the check still fails with `CERTIFICATE_VERIFY_FAILED`, the machine has no usable system CA store.
+  Set `TLS_CA_CERTS` to the CA bundle of the virtualenv, which this command prints:
+
+  ```bash
+  venv/bin/python3 -m certifi
+  ```
+
+- **Self-signed certificate, for example a Redis Enterprise cluster:** save the cluster's proxy certificate to a file, and set `TLS_CA_CERTS` to its path.
+  To print the certificate:
+
+  ```bash
+  curl -sk -u '<cluster user>:<cluster password>' https://<cluster fqdn>:9443/v1/cluster/certificates | python3 -c 'import json, sys; print(json.load(sys.stdin)["proxy_cert"])'
+  ```
+
+  For a cluster database checked by hostname, the database needs `oss_cluster_api_preferred_endpoint_type` set to `hostname`.
+  The cluster then gives the client node names that match the certificate.
+
+## 6. Run and read the results
+
+Before a long test, check the connection with a 10-second run, for example:
 
 ```bash
-ssh -t <host> ./remote_setup.sh
+amr_testing_scripts/run_instances.sh standalone_tls 10
 ```
 
-- The first setup installs git, make and Python 3.11 when they are missing, so it can ask for your sudo password. `-t` lets it ask.
-- At the end it prints the settings file path and the commands that start a run.
+A run:
 
-## 4. Start a run
+- Prints one `Skipping ...` line for each address variant that has no address.
+- Starts the instances and prints `Run <run id> -> <run folder>`.
+  The run id is the start time, for example `20261208_164512`.
+  To add a name, put `RUN_ID=<name>` before the command, for example `RUN_ID=failover_1 amr_testing_scripts/run_instances.sh cluster 600`.
+- Stays in the foreground until the duration ends. Ctrl-C stops it early and stops every instance gracefully.
+  Over SSH, run it inside `tmux` or `screen`, so the test keeps going when the connection drops.
+- At the end, prints a table with one row per instance: exit code, commands, failures, throughput, latency, reconnections, and WARNING and ERROR counts.
 
-```bash
-ssh <host> 'DETACH=1 RUN_ID=<run_name> redis-py-test-app/amr_testing_scripts/remote_run.sh'
-```
-
-- Without arguments, the run starts every topology in `ALL_TOPOLOGIES`.
-  To run less, pass the `run_instances.sh` arguments, for example `cluster_tls`, or `cluster async:basic_rw:3`.
-- With `DETACH=1`, the instances run in the background and keep running after you log out.
-  The script prints the log path and a `kill -TERM <pid>` command that stops the run. Save both.
-- The run id names the results folder and the log. It always starts with the start time.
-  `RUN_ID` adds a name after it: `RUN_ID=failover_1` gives a run id such as `20261207_164512_failover_1`.
-  Without `RUN_ID`, the run id is only the start time.
-- The script prints the run id. Use it as `<run_id>` in the commands below.
-- Every run gets its own run id, folder and log, so you can start the next run when one ends, or several at once.
-
-Follow the progress:
-
-```bash
-ssh <host> tail -f redis-py-test-app/logs/remote_run_<run_id>.log
-```
-
-## 5. Trigger the maintenance operation
-
-Trigger the operation while the instances run.
-`rladmin_commands.md` in this folder lists the rladmin commands for each effect and trigger.
-
-1. Open a shell on the Redis Enterprise master node.
-2. Run the commands for the effect and the trigger that you want to test, as `sudo -in rladmin <command>`.
-3. After maintenance mode, also run the cleanup at the end of `rladmin_commands.md`.
-
-## 6. Change the settings between runs
-
-Each run reads `redis-py-test-app/amr_testing_scripts/.env_vars` on the machine when it starts.
-Edit it to change the next run; runs that are already going are not affected.
-
-```bash
-ssh -t <host> nano redis-py-test-app/amr_testing_scripts/.env_vars
-```
-
-The overrides from `remote_setup.sh` are at the end of the file, and the last value of a setting wins.
-For example, change `DURATION`, `ADDRESS_VARIANTS`, `ASYNC_WORKLOADS` or an instance list, then start the next run (step 4).
-
-To keep several setups side by side, copy the file, edit the copy and pass it as `ENV_VARS_FILE`:
-
-```bash
-ssh <host> cp redis-py-test-app/amr_testing_scripts/.env_vars redis-py-test-app/amr_testing_scripts/.env_vars_long
-```
-
-```bash
-ssh <host> 'ENV_VARS_FILE=amr_testing_scripts/.env_vars_long DETACH=1 RUN_ID=long redis-py-test-app/amr_testing_scripts/remote_run.sh'
-```
-
-Files named `.env_vars*` are ignored by git, so the copies do not block the next setup.
-
-To go back to the values in `~/remote_setup.sh`, copy it to the machine again (step 3) and rewrite the settings file.
-The old file is kept as `.env_vars.bak`:
-
-```bash
-ssh -t <host> REWRITE_ENV_VARS=1 ./remote_setup.sh
-```
-
-## 7. Read the results
-
-The run stops by itself after `DURATION`.
-At the end, the log has a summary table with one row per instance.
-
-The run folder also gets the same data as files, with one row per instance and one column per `summary.json` field:
+The run folder is `logs/runs/<run id>/`. It contains:
 
 | File | Content |
 |---|---|
-| `summary.md` | Markdown table, easy to read in an editor preview |
+| `summary.md` | The table, with one row per instance and one column per `summary.json` field |
 | `summary.csv` | The same table for spreadsheets |
-| `run_info.txt` | Run id, start and end time, test app commit, redis-py version, address variants and instance lists |
+| `run_info.txt` | Test type, duration, start and end time, test app commit, redis-py version, address variants, skipped variants and instances |
+| `<test type>/<variant>/<NN>_sync_<workload>/` | One folder per instance: `app.log`, `stdout.log`, `summary.json`, `command.txt` and `exit_code` |
 
-To stop the run early:
-
-```bash
-ssh <host> kill -TERM <pid>
-```
-
-To print the summary table again and rewrite `summary.md` and `summary.csv`:
+To print the table again:
 
 ```bash
-ssh <host> 'cd redis-py-test-app && venv/bin/python3 amr_testing_scripts/summarize_run.py logs/runs/<run_id>'
+venv/bin/python3 amr_testing_scripts/summarize_run.py logs/runs/<run id>
 ```
 
-To copy the results to your machine:
+### Maintenance notifications
+
+The server sends maintenance notifications only when they are enabled on its cluster:
+`client_maint_notifications` for standalone databases, and `oss_cluster_client_maint_notifications` for databases with the OSS cluster API.
+
+When they are off, the `app.log` of each instance has this line, and the test runs without them:
+
+```
+Failed to enable maintenance notifications: unknown subcommand 'MAINT_NOTIFICATIONS'
+```
+
+To check:
 
 ```bash
-scp -r <host>:redis-py-test-app/logs/runs/<run_id> .
+grep -h "maintenance notifications" logs/runs/<run id>/*/*/*/app.log | sort -u
 ```
 
-Each instance writes to its own folder, `<topology>/<variant>/<NN>_<sync|async>_<workload>/`:
-
-| File | Content |
-|---|---|
-| `app.log` | App log |
-| `stdout.log` | App stdout and stderr |
-| `summary.json` | Final test summary |
-| `command.txt` | App command line |
-| `exit_code` | App exit code |
-
-## 8. Update the test app
-
-To get a newer version of the branch, run the setup again (step 3).
-It updates the clone and installs only what changed, and keeps your settings file.
+`rladmin_commands.md` in this folder lists the rladmin commands that trigger maintenance on a Redis Enterprise cluster.
 
 ## Troubleshooting
 
 | Problem | Fix |
 |---|---|
-| The clone fails with an authentication error | `REPO_URL` uses HTTPS. For a private repo, set `REPO_URL` to the SSH URL and connect with `ssh -A` so the machine can use your SSH key. |
-| `<WORK_DIR> has local changes` | Files in the clone on the machine were edited. Commit or discard the changes. Files named `.env_vars*` are ignored by git, so they do not count. |
-| `.env_vars not found; run remote_setup.sh first` | The machine is not set up yet, or `ENV_VARS_FILE` points at a missing file. Run step 3 or fix the path. |
-| `<TOPOLOGY>_<VARIANT>_HOST and ..._PORT must be set` | A variant in `ADDRESS_VARIANTS` has no HOST or PORT. Add them or remove the variant. |
-| `TLS_CA_CERTS must be set` | `ALL_TOPOLOGIES` has a TLS topology but `TLS_CA_CERT_PEM` is empty. Paste the CA certificate, or remove the TLS topologies. |
-| `<TOPOLOGY>_INSTANCES has only async instances` | Set `ASYNC_WORKLOADS="TRUE"` or add sync instances to the list. |
-
-The settings file on the machine holds the passwords.
-Only your user can read it.
+| The script prints its usage text | The test type or the duration is missing or wrong. Use `run_instances.sh <test type> <seconds>`, for example `run_instances.sh cluster 300`. |
+| `.env_vars not found` | Create the settings file (step 1). |
+| `nothing to run` | The test type has no address. Fill in at least one `<TEST TYPE>_<VARIANT>_HOST` and `_PORT`. |
+| An instance exits with code 1 and 0 commands | Read the `Error:` line at the end of its `stdout.log`. `NOAUTH` or `WRONGPASS` means a wrong or missing password. |
+| `CERTIFICATE_VERIFY_FAILED` | See [TLS certificates](#tls-certificates). |
+| `Timeout reading from ...` while creating the client | The link is slow. Set `SOCKET_TIMEOUT="2"`. |
+| `unknown subcommand 'MAINT_NOTIFICATIONS'` and exit code 1 | `MAINT_NOTIFICATIONS_ENABLED` is `True` but the server has notifications off. Set it to `auto`, or turn them on (see [Maintenance notifications](#maintenance-notifications)). |
+| `TLS_CA_CERTS file ... not found` | Fix the path, or leave `TLS_CA_CERTS` empty for a public certificate. |
