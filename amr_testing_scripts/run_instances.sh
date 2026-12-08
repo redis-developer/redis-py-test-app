@@ -1,39 +1,37 @@
 #!/usr/bin/env bash
-# Run several test app instances in parallel against one environment.
+# Run several test app instances in parallel against one database.
 #
 # Usage:
-#   amr_testing_scripts/run_instances.sh <topology|all> [<sync|async>:<workload>[:<count>] ...]
-#   <topology> is standalone, cluster, standalone_tls or cluster_tls.
+#   amr_testing_scripts/run_instances.sh <test type> <seconds> [<sync|async>:<workload>[:<count>] ...]
+#   <test type> is standalone, standalone_tls, cluster or cluster_tls.
+#   <seconds> is the test duration.
 #
 # Examples:
-#   amr_testing_scripts/run_instances.sh standalone
-#       Starts the STANDALONE_INSTANCES list from .env_vars. Its async entries
-#       start only with ASYNC_WORKLOADS=TRUE.
-#   amr_testing_scripts/run_instances.sh cluster async:basic_rw:3 sync:high_throughput
-#       Starts 3 async basic_rw instances and 1 sync high_throughput instance.
-#   RUN_ID=failover_1 amr_testing_scripts/run_instances.sh all
-#       Starts the lists of every ALL_TOPOLOGIES entry under logs/runs/<start time>_failover_1/.
+#   amr_testing_scripts/run_instances.sh standalone 300
+#       Runs the INSTANCES list from .env_vars against the standalone database
+#       for 300 seconds.
+#   RUN_ID=failover_1 amr_testing_scripts/run_instances.sh cluster_tls 600
+#       Names the run folder logs/runs/<start time>_failover_1/.
+#   amr_testing_scripts/run_instances.sh cluster 60 async:basic_rw sync:high_throughput
+#       Runs these instances instead of the INSTANCES list.
 #
-# Settings come from amr_testing_scripts/.env_vars (copy .env_vars_template); set ENV_VARS_FILE to
-# use another file.
+# Settings come from amr_testing_scripts/.env_vars (copy .env_vars_template).
+# amr_testing_scripts/new_machine_setup.md describes them per test type.
 #
-# The run id names the run folder and always starts with the start time
+# The run id names the run folder and starts with the start time
 # (YYYYMMDD_HHMMSS). RUN_ID adds a name after it: RUN_ID=failover_1 gives
-# 20261207_164512_failover_1. A RUN_ID that already starts with a start time
-# is kept as it is, so passing the printed run id to a second invocation groups
-# the output of both in one run folder.
+# 20261208_164512_failover_1.
 #
-# ADDRESS_VARIANTS (for example "private_ip external_ip") starts the instance
-# list once per variant, all in parallel. Each variant connects to its own
-# <TOPOLOGY>_<VARIANT>_HOST and <TOPOLOGY>_<VARIANT>_PORT. Without variants,
-# instances connect to <TOPOLOGY>_HOST and <TOPOLOGY>_PORT.
+# The instances run once per address variant in ADDRESS_VARIANTS, all in
+# parallel. Each variant connects to its own <TEST TYPE>_<VARIANT>_HOST and
+# _PORT; a variant without them is skipped.
 #
-# standalone_tls and cluster_tls are separate TLS databases. Their instances
-# connect with TLS and verify the server certificate with TLS_CA_CERTS. The
-# hostname check is on, except when the host is an IP address.
+# The TLS test types connect with TLS and verify the server certificate with
+# TLS_CA_CERTS, or with the system CA store when it is empty. The hostname
+# check is on, except when the host is an IP address.
 #
-# Every instance writes to its own folder (<variant>/ only with variants):
-#   <LOGS_ROOT>/<RUN_ID>/<topology>/[<variant>/]<NN>_<sync|async>_<workload>/
+# Every instance writes to its own folder:
+#   <LOGS_ROOT>/<run id>/<test type>/<variant>/<NN>_<sync|async>_<workload>/
 #     app.log       app log
 #     stdout.log    app stdout and stderr
 #     summary.json  final test summary
@@ -41,8 +39,8 @@
 #     exit_code     app exit code, written when the instance stops
 #
 # Ctrl-C (or SIGTERM to this script) stops all instances gracefully. When all
-# instances have stopped, amr_testing_scripts/summarize_run.py prints a table of the run
-# and writes it to summary.md and summary.csv in the run folder.
+# instances have stopped, amr_testing_scripts/summarize_run.py prints a table of
+# the run and writes it to summary.md and summary.csv in the run folder.
 
 set -euo pipefail
 
@@ -73,33 +71,20 @@ usage() {
     exit 1
 }
 
+TOPOLOGY="${1:-}"
+DURATION="${2:-}"
+case "$TOPOLOGY" in
+standalone | standalone_tls | cluster | cluster_tls) ;;
+*) usage ;;
+esac
+[[ "$DURATION" =~ ^[1-9][0-9]*$ ]] || usage
+shift 2
+
 [ -f "$ENV_VARS_FILE" ] || die "$ENV_VARS_FILE not found; copy amr_testing_scripts/.env_vars_template to amr_testing_scripts/.env_vars and fill it in"
 # The file is read, not exported: the app reads many env vars of its own, and
 # every setting is passed to it explicitly instead.
 # shellcheck source=/dev/null
 source "$ENV_VARS_FILE"
-
-TOPOLOGY="${1:-}"
-[ $# -gt 0 ] && shift
-is_topology() {
-    case "$1" in
-    standalone | cluster | standalone_tls | cluster_tls) return 0 ;;
-    *) return 1 ;;
-    esac
-}
-if [ "$TOPOLOGY" = all ]; then
-    # Split the topology list on spaces
-    read -r -a TOPOLOGIES <<<"${ALL_TOPOLOGIES:-standalone cluster}"
-    [ -n "${TOPOLOGIES[*]+x}" ] || die "ALL_TOPOLOGIES is empty"
-    for topology in "${TOPOLOGIES[@]}"; do
-        is_topology "$topology" ||
-            die "bad topology '$topology' in ALL_TOPOLOGIES; use standalone, cluster, standalone_tls or cluster_tls"
-    done
-elif is_topology "$TOPOLOGY"; then
-    TOPOLOGIES=("$TOPOLOGY")
-else
-    usage
-fi
 
 # Relative paths in the vars file are relative to the repo
 abs_path() {
@@ -116,10 +101,7 @@ case "$PYTHON" in
 esac
 APP_PYTHONPATH="${REDIS_PY_PATH:+$(abs_path "$REDIS_PY_PATH"):}$REPO_DIR"
 
-# Prefix the start time unless RUN_ID already starts with one
-if [[ ! "${RUN_ID:-}" =~ ^[0-9]{8}_[0-9]{6} ]]; then
-    RUN_ID="$(date +%Y%m%d_%H%M%S)${RUN_ID:+_$RUN_ID}"
-fi
+RUN_ID="$(date +%Y%m%d_%H%M%S)${RUN_ID:+_$RUN_ID}"
 RUN_DIR="$(abs_path "${LOGS_ROOT:-logs/runs}")/$RUN_ID"
 
 PIDS=()
@@ -135,12 +117,15 @@ upper() {
     echo "$1" | tr '[:lower:]' '[:upper:]'
 }
 
-# TRUE also starts the async entries of the instance lists
-case "$(upper "${ASYNC_WORKLOADS:-FALSE}")" in
-TRUE) ASYNC_WORKLOADS=TRUE ;;
-FALSE) ASYNC_WORKLOADS=FALSE ;;
-*) die "ASYNC_WORKLOADS must be TRUE or FALSE, not '$ASYNC_WORKLOADS'" ;;
-esac
+PREFIX="$(upper "$TOPOLOGY")"
+PASSWORD="$(setting "${PREFIX}_PASSWORD")"
+ENDPOINT_TYPE="$(setting "${PREFIX}_MAINT_ENDPOINT_TYPE")"
+
+TLS_CA_FILE=""
+if [[ "$TOPOLOGY" == *_tls ]] && [ -n "${TLS_CA_CERTS:-}" ]; then
+    TLS_CA_FILE="$(abs_path "$TLS_CA_CERTS")"
+    [ -f "$TLS_CA_FILE" ] || die "TLS_CA_CERTS file $TLS_CA_FILE not found"
+fi
 
 # add_opt <flag> <value>: append "<flag> <value>" to APP_ARGS when value is set
 add_opt() {
@@ -149,27 +134,23 @@ add_opt() {
     fi
 }
 
-# address_prefix <topology> <variant>: prefix of the HOST and PORT settings,
-# <TOPOLOGY>_<VARIANT>, or <TOPOLOGY> when the variant is empty
+# address_prefix <variant>: prefix of the HOST and PORT settings,
+# <TEST TYPE>_<VARIANT>, or <TEST TYPE> when the variant is empty
 address_prefix() {
-    echo "$(upper "$1")${2:+_$(upper "$2")}"
+    echo "$PREFIX${1:+_$(upper "$1")}"
 }
 
-# start_instance <topology> <variant> <sync|async> <workload> <index>
+# start_instance <variant> <sync|async> <workload> <index>
 # <variant> is empty when ADDRESS_VARIANTS is not set
 start_instance() {
-    local topology="$1" variant="$2" mode="$3" workload="$4" index="$5"
-    local prefix address host port password extra endpoint_type
-    prefix="$(upper "$topology")"
-    address="$(address_prefix "$topology" "$variant")"
+    local variant="$1" mode="$2" workload="$3" index="$4"
+    local address host port
+    address="$(address_prefix "$variant")"
     host="$(setting "${address}_HOST")"
     port="$(setting "${address}_PORT")"
-    password="$(setting "${prefix}_PASSWORD")"
-    extra="$(setting "${prefix}_EXTRA_ARGS")"
-    endpoint_type="$(setting "${prefix}_MAINT_ENDPOINT_TYPE")"
 
     local group name dir
-    group="$topology${variant:+/$variant}"
+    group="$TOPOLOGY${variant:+/$variant}"
     name="$(printf '%02d' "$index")_${mode}_${workload}"
     dir="$RUN_DIR/$group/$name"
     mkdir -p "$dir"
@@ -183,13 +164,14 @@ start_instance() {
         main.py run
         --host "$host"
         --port "$port"
-        --cluster-enabled "$([[ "$topology" == cluster* ]] && echo True || echo False)"
+        --cluster-enabled "$([[ "$TOPOLOGY" == cluster* ]] && echo True || echo False)"
         --async-mode "$([ "$mode" = async ] && echo True || echo False)"
         --workload-profile "$workload"
+        --duration "$DURATION"
         --log-file "$dir/app.log"
         --output-file "$dir/summary.json"
-        --app-name "${APP_NAME:-redis-py}-$topology${variant:+-$variant}-$mode"
-        --instance-id "$topology-${variant:+$variant-}$name"
+        --app-name "${APP_NAME:-redis-py}-$TOPOLOGY${variant:+-$variant}-$mode"
+        --instance-id "$TOPOLOGY-${variant:+$variant-}$name"
         --run-id "$RUN_ID"
     )
     add_opt --clients "${CLIENTS:-}"
@@ -198,20 +180,20 @@ start_instance() {
     else
         add_opt --threads-per-client "${THREADS_PER_CLIENT:-}"
     fi
-    add_opt --duration "${DURATION:-}"
     add_opt --max-connections "${MAX_CONNECTIONS:-}"
     add_opt --socket-timeout "${SOCKET_TIMEOUT:-}"
     add_opt --client-retry-attempts "${CLIENT_RETRY_ATTEMPTS:-}"
     add_opt --maintenance-notifications-enabled "${MAINT_NOTIFICATIONS_ENABLED:-}"
     add_opt --maintenance-relaxed-timeout "${MAINT_RELAXED_TIMEOUT:-}"
-    add_opt --maintenance-endpoint-type "$endpoint_type"
+    add_opt --maintenance-endpoint-type "$ENDPOINT_TYPE"
     add_opt --key-range "${KEY_RANGE:-}"
     add_opt --value-size "${VALUE_SIZE:-}"
     add_opt --log-level "$log_level"
     add_opt --otel-endpoint "${OTEL_ENDPOINT:-}"
     add_opt --otel-export-interval "${OTEL_EXPORT_INTERVAL:-}"
-    if [[ "$topology" == *_tls ]]; then
-        APP_ARGS+=(--ssl-enabled True --ssl-ca-certs "$TLS_CA_FILE")
+    if [[ "$TOPOLOGY" == *_tls ]]; then
+        APP_ARGS+=(--ssl-enabled True)
+        add_opt --ssl-ca-certs "$TLS_CA_FILE"
         # An IP address never matches the certificate name
         if [[ "$host" =~ ^[0-9]+(\.[0-9]+){3}$ || "$host" == *:* ]]; then
             APP_ARGS+=(--ssl-check-hostname False)
@@ -223,7 +205,7 @@ start_instance() {
     # Globbing is off while splitting, so a "*" stays a "*".
     local word
     set -f
-    for word in ${EXTRA_ARGS:-} $extra; do
+    for word in ${EXTRA_ARGS:-}; do
         APP_ARGS+=("$word")
     done
     set +f
@@ -232,7 +214,7 @@ start_instance() {
     echo >>"$dir/command.txt"
 
     # exec, so $! is the app's PID and signals reach the app itself
-    (cd "$REPO_DIR" && REDIS_PASSWORD="$password" PYTHONPATH="$APP_PYTHONPATH" \
+    (cd "$REPO_DIR" && REDIS_PASSWORD="$PASSWORD" PYTHONPATH="$APP_PYTHONPATH" \
         PYTHONDONTWRITEBYTECODE=1 exec "$PYTHON" "${APP_ARGS[@]}") \
         >"$dir/stdout.log" 2>&1 &
     PIDS+=($!)
@@ -241,95 +223,80 @@ start_instance() {
     echo "  started $group/$name (pid $!)"
 }
 
-# Plan every instance first, so a bad spec or a missing endpoint stops the
-# script before any instance starts.
-PLAN_TOPOLOGY=()
+# Plan every instance first, so a bad spec stops the script before any
+# instance starts. A variant without an address is skipped.
+if [ $# -gt 0 ]; then
+    SPECS=("$@")
+else
+    # Split the instance list on spaces
+    read -r -a SPECS <<<"${INSTANCES:-}"
+fi
+[ -n "${SPECS[*]+x}" ] || die "no instances: pass them as arguments or set INSTANCES in $ENV_VARS_FILE"
+for spec in "${SPECS[@]}"; do
+    [[ "$spec" =~ ^(sync|async):([a-z_]+)(:([0-9]+))?$ ]] ||
+        die "bad instance '$spec'; expected <sync|async>:<workload>[:<count>]"
+done
+
+# Split the variant list on spaces; one empty variant when it is not set
+read -r -a VARIANTS <<<"${ADDRESS_VARIANTS:-}"
+[ -n "${VARIANTS[*]+x}" ] || VARIANTS=("")
+SKIPPED=()
 PLAN_VARIANT=()
 PLAN_MODE=()
 PLAN_WORKLOAD=()
 PLAN_INDEX=()
-SPECS_INFO=()
-# Split the variant list on spaces; one empty variant when it is not set
-read -r -a VARIANTS <<<"${ADDRESS_VARIANTS:-}"
-[ -n "${VARIANTS[*]+x}" ] || VARIANTS=("")
 for variant in "${VARIANTS[@]}"; do
     [ -z "$variant" ] || [[ "$variant" =~ ^[a-z0-9_]+$ ]] ||
         die "bad address variant '$variant'; use lowercase letters, digits and _"
-done
-TLS_CA_FILE=""
-for topology in "${TOPOLOGIES[@]}"; do
-    if [[ "$topology" == *_tls ]] && [ -z "$TLS_CA_FILE" ]; then
-        [ -n "${TLS_CA_CERTS:-}" ] || die "TLS_CA_CERTS must be set in $ENV_VARS_FILE for $topology"
-        TLS_CA_FILE="$(abs_path "$TLS_CA_CERTS")"
-        [ -f "$TLS_CA_FILE" ] || die "TLS_CA_CERTS file $TLS_CA_FILE not found"
+    address="$(address_prefix "$variant")"
+    if [ -z "$(setting "${address}_HOST")" ] || [ -z "$(setting "${address}_PORT")" ]; then
+        SKIPPED+=("${variant:-$TOPOLOGY}")
+        echo "Skipping $TOPOLOGY${variant:+/$variant}: ${address}_HOST or ${address}_PORT is not set" >&2
+        continue
     fi
-done
-for topology in "${TOPOLOGIES[@]}"; do
-    prefix="$(upper "$topology")"
-    if [ $# -gt 0 ]; then
-        SPECS=("$@")
-    else
-        list="$(setting "${prefix}_INSTANCES")"
-        # An empty TLS list falls back to the list of the same topology without TLS
-        if [ -z "$list" ] && [[ "$topology" == *_tls ]]; then
-            list="$(setting "$(upper "${topology%_tls}")_INSTANCES")"
-        fi
-        # Split the instance list on spaces
-        read -r -a LISTED <<<"$list"
-        SPECS=()
-        for spec in ${LISTED[@]+"${LISTED[@]}"}; do
-            [ "$ASYNC_WORKLOADS" = TRUE ] || [[ "$spec" != async:* ]] || continue
-            SPECS+=("$spec")
-        done
-        [ -n "${SPECS[*]+x}" ] || [ -z "${LISTED[*]+x}" ] ||
-            die "${prefix}_INSTANCES has only async instances; set ASYNC_WORKLOADS=TRUE to start them"
-    fi
-    [ -n "${SPECS[*]+x}" ] || die "no instances for $topology: pass them as arguments or set ${prefix}_INSTANCES"
+    index=1
     for spec in "${SPECS[@]}"; do
-        [[ "$spec" =~ ^(sync|async):([a-z_]+)(:([0-9]+))?$ ]] ||
-            die "bad instance '$spec'; expected <sync|async>:<workload>[:<count>]"
-    done
-    SPECS_INFO+=("$topology: ${SPECS[*]}")
-
-    for variant in "${VARIANTS[@]}"; do
-        address="$(address_prefix "$topology" "$variant")"
-        [ -n "$(setting "${address}_HOST")" ] && [ -n "$(setting "${address}_PORT")" ] ||
-            die "${address}_HOST and ${address}_PORT must be set in $ENV_VARS_FILE"
-        index=1
-        for spec in "${SPECS[@]}"; do
-            [[ "$spec" =~ ^(sync|async):([a-z_]+)(:([0-9]+))?$ ]]
-            for _ in $(seq 1 "${BASH_REMATCH[4]:-1}"); do
-                PLAN_TOPOLOGY+=("$topology")
-                PLAN_VARIANT+=("$variant")
-                PLAN_MODE+=("${BASH_REMATCH[1]}")
-                PLAN_WORKLOAD+=("${BASH_REMATCH[2]}")
-                PLAN_INDEX+=("$index")
-                index=$((index + 1))
-            done
+        [[ "$spec" =~ ^(sync|async):([a-z_]+)(:([0-9]+))?$ ]]
+        for _ in $(seq 1 "${BASH_REMATCH[4]:-1}"); do
+            PLAN_VARIANT+=("$variant")
+            PLAN_MODE+=("${BASH_REMATCH[1]}")
+            PLAN_WORKLOAD+=("${BASH_REMATCH[2]}")
+            PLAN_INDEX+=("$index")
+            index=$((index + 1))
         done
     done
 done
+[ -n "${PLAN_MODE[*]+x}" ] ||
+    die "nothing to run: no ${PREFIX}_<VARIANT>_HOST and _PORT is set in $ENV_VARS_FILE"
+SKIPPED_INFO="${SKIPPED[*]+${SKIPPED[*]}}"
+
+if [[ "$TOPOLOGY" == *_tls ]]; then
+    TLS_INFO="${TLS_CA_FILE:-system CA store}"
+else
+    TLS_INFO="no TLS"
+fi
 
 mkdir -p "$RUN_DIR"
 
 {
     echo "run_id: $RUN_ID"
     echo "started: $(date '+%Y-%m-%d %H:%M:%S %z')"
-    echo "command: $0 $TOPOLOGY $*"
+    echo "command: $0 $TOPOLOGY $DURATION $*"
+    echo "test_type: $TOPOLOGY"
+    echo "duration_seconds: $DURATION"
     echo "test_app_commit: $(git -C "$REPO_DIR" rev-parse --short HEAD 2>/dev/null || echo unknown)"
     echo "redis_py: $(PYTHONPATH="$APP_PYTHONPATH" "$PYTHON" -c 'import redis; print(redis.__version__, redis.__file__)')"
     echo "address_variants: ${ADDRESS_VARIANTS:-none}"
-    echo "tls_ca_certs: ${TLS_CA_FILE:-none}"
-    echo "async_workloads: $ASYNC_WORKLOADS"
-    printf '%s\n' "${SPECS_INFO[@]}"
+    echo "skipped (no address): ${SKIPPED_INFO:-none}"
+    echo "tls_ca_certs: $TLS_INFO"
+    echo "instances: ${SPECS[*]}"
 } >"$RUN_DIR/run_info.txt"
 
 echo "Run $RUN_ID -> $RUN_DIR"
 trap stop_all INT TERM
 
-for i in "${!PLAN_TOPOLOGY[@]}"; do
-    start_instance "${PLAN_TOPOLOGY[$i]}" "${PLAN_VARIANT[$i]}" "${PLAN_MODE[$i]}" \
-        "${PLAN_WORKLOAD[$i]}" "${PLAN_INDEX[$i]}"
+for i in "${!PLAN_MODE[@]}"; do
+    start_instance "${PLAN_VARIANT[$i]}" "${PLAN_MODE[$i]}" "${PLAN_WORKLOAD[$i]}" "${PLAN_INDEX[$i]}"
 done
 
 echo "All instances started; Ctrl-C stops them."

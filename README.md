@@ -491,126 +491,24 @@ python main.py run \
 
 ## Running Many Instances Against One Environment
 
-`amr_testing_scripts/run_instances.sh` starts several sync and async app instances in parallel against one Redis Enterprise environment.
-Each instance gets its own output folder, so you can see what happened where.
+`amr_testing_scripts/run_instances.sh` runs several sync app instances in parallel against one database, for a given number of seconds.
+There is one test type per database: `standalone`, `standalone_tls`, `cluster` (OSS cluster API) and `cluster_tls`.
+`amr_testing_scripts/new_machine_setup.md` covers the setup and the settings and command of each test type.
 
-**1. Configure the environment once:**
 ```bash
-cp amr_testing_scripts/.env_vars_template amr_testing_scripts/.env_vars   # .env_vars is git-ignored
-# Fill in PYTHON, the STANDALONE_* and CLUSTER_* endpoints, and LOGS_ROOT.
+cp amr_testing_scripts/.env_vars_template amr_testing_scripts/.env_vars   # git-ignored; fill in one section per test type
+amr_testing_scripts/run_instances.sh standalone 300                        # <test type> <seconds>
+RUN_ID=failover_1 amr_testing_scripts/run_instances.sh cluster_tls 600     # names the run folder <start time>_failover_1
 ```
-`amr_testing_scripts/.env_vars_template` lists every setting with a short description.
-Settings left empty fall back to the app's defaults.
 
-**2. Start instances:**
-```bash
-# The instance lists from .env_vars (STANDALONE_INSTANCES, CLUSTER_INSTANCES)
-amr_testing_scripts/run_instances.sh standalone
-amr_testing_scripts/run_instances.sh cluster
-amr_testing_scripts/run_instances.sh all
+- Each test runs once per address variant in `ADDRESS_VARIANTS` (private and external IP, private and external hostname), all in parallel. A variant without a HOST or PORT is skipped.
+- The TLS test types verify the server certificate with `TLS_CA_CERTS`, or with the system CA store when it is empty. The hostname check is off only when the host is an IP address.
+- Instances given on the command line replace the `INSTANCES` list, for example `amr_testing_scripts/run_instances.sh cluster 60 async:basic_rw`.
+- Ctrl-C stops all instances gracefully.
 
-# Instances given on the command line: <sync|async>:<workload profile>[:<count>]
-amr_testing_scripts/run_instances.sh cluster async:basic_rw:3 sync:high_throughput
-
-# Name the run: the run folder is <start time>_failover_1, for example 20261207_164512_failover_1
-RUN_ID=failover_1 amr_testing_scripts/run_instances.sh all
-
-# Group two invocations (e.g. from two terminals) in one run folder:
-# pass the run id that the first one printed ("Run 20261207_164512_failover_1 -> ...")
-RUN_ID=failover_1 amr_testing_scripts/run_instances.sh standalone
-RUN_ID=20261207_164512_failover_1 amr_testing_scripts/run_instances.sh cluster
-```
-The run id always starts with the start time, and `RUN_ID` adds a name after it.
-The async entries of the instance lists start only with `ASYNC_WORKLOADS="TRUE"` in `.env_vars`.
-Instances given on the command line always start.
-The instances run for `DURATION` seconds, or until you press Ctrl-C when `DURATION` is empty.
-Ctrl-C stops all instances gracefully.
-
-**Address variants.**
-To connect to one database through several addresses, set `ADDRESS_VARIANTS`, for example `"private_ip external_ip private_hostname external_hostname"`.
-Each instance list then starts once per variant, all in parallel.
-Each variant connects to its own `<TOPOLOGY>_<VARIANT>_HOST` and `<TOPOLOGY>_<VARIANT>_PORT`, for example `CLUSTER_PRIVATE_IP_HOST`.
-The password, extra arguments and endpoint type of the topology apply to every variant.
-Output goes to `<topology>/<variant>/` in the run folder.
-
-**Maintenance endpoint type.**
-`STANDALONE_MAINT_ENDPOINT_TYPE` and `CLUSTER_MAINT_ENDPOINT_TYPE` set the endpoint type that redis-py requests for maintenance notifications (`--maintenance-endpoint-type`).
-The values are `internal-ip`, `internal-fqdn`, `external-ip`, `external-fqdn` and `none`.
-When the value is empty, redis-py detects the type from the host.
-The template uses `none` for standalone and leaves cluster empty.
-
-**TLS databases.**
-A Redis Enterprise database with TLS on rejects plain connections, so TLS runs against its own databases: the `standalone_tls` and `cluster_tls` topologies, set with `STANDALONE_TLS_*` and `CLUSTER_TLS_*`.
-Their instances connect with TLS and verify the server certificate with the CA file in `TLS_CA_CERTS`, for example the cluster's proxy certificate.
-The hostname check is on, except when the host is an IP address, which never matches the certificate name.
-For a cluster database checked by hostname, set `oss_cluster_api_preferred_endpoint_type` to `hostname`, so the cluster returns node names that match the certificate.
-`ALL_TOPOLOGIES` sets the topologies that `all` starts; without TLS databases, set it to `"standalone cluster"`.
-An empty `STANDALONE_TLS_INSTANCES` or `CLUSTER_TLS_INSTANCES` uses the list of the same topology without TLS.
-
-**3. Read the results.**
-Output goes to `<LOGS_ROOT>/<run id>/`:
-```
-run_info.txt                      run id, start/end time, test app commit, redis-py version
-standalone/01_sync_basic_rw/
-    app.log                       app log
-    stdout.log                    app stdout and stderr
-    summary.json                  final test summary
-    command.txt                   app command line (the password is passed in the environment)
-    exit_code                     app exit code
-standalone/02_async_basic_rw/
-cluster/01_sync_basic_rw/
-...
-cluster/private_ip/01_sync_basic_rw/   with ADDRESS_VARIANTS
-```
-When all instances have stopped, the script prints a table with one row per instance: exit code, commands, failures, throughput, latency, reconnections, WARNING/ERROR counts, and the maintenance notifications redis-py handled.
-It also writes `summary.md` (a Markdown table) and `summary.csv` to the run folder, with one row per instance and one column per `summary.json` field.
-To print it again and rewrite the files, or while instances are still running:
-```bash
-python3 amr_testing_scripts/summarize_run.py logs/runs/<run id>
-```
-redis-py logs maintenance notifications only at `DEBUG`, so keep `LOG_LEVEL=DEBUG` to see them.
-
-### Running on a remote machine
-
-Two scripts cover a fresh machine:
-
-- `amr_testing_scripts/remote_setup.sh` sets the machine up and writes the settings file. It does not start a run.
-- `amr_testing_scripts/remote_run.sh`, in the clone that the setup creates, starts runs. Run it as often as you like.
-
-`remote_setup.sh` needs no repo next to it, so you can copy the script alone.
-When git or make is missing, it installs them with apt or dnf.
-It then runs `make install-python311` and `make install-deps-venv`.
-Installing system packages needs root or sudo.
-All Python packages go into the `venv/` virtualenv; the system Python is left unchanged.
-Set `INSTALL_PACKAGES="0"` to never install system packages.
-
-`make install-python311` installs Python 3.11 when it is missing, with apt (Debian, Ubuntu), dnf (RHEL, Rocky, Fedora) or Homebrew (macOS).
-Some Ubuntu releases have no final Python 3.11 package, for example 22.04 and 24.04.
-On those it installs Python 3.11 from the deadsnakes PPA.
-
-**1. Edit the settings at the top of `remote_setup.sh`.**
-Set the endpoints and passwords in `ENV_VARS_OVERRIDES`, and the TLS CA certificate in `TLS_CA_CERT_PEM`.
-Any other `.env_vars_template` setting can be added there too.
-You can also change the repo branch (`REPO_REF`) and the clone folder (`WORK_DIR`).
-redis-py is installed at the version pinned in `requirements.txt` on that branch.
-
-**2. Copy it to the machine and run it:**
-```bash
-scp amr_testing_scripts/remote_setup.sh <host>:
-ssh -t <host> ./remote_setup.sh
-```
-It clones the repo, or updates an existing clone, installs `requirements.txt` into `<WORK_DIR>/venv` and writes `<WORK_DIR>/amr_testing_scripts/.env_vars`.
-Running it again keeps an existing `.env_vars`, so edits made on the machine survive; `REWRITE_ENV_VARS=1` rewrites it from the script settings and keeps the old file as `.env_vars.bak`.
-
-**3. Start runs:**
-```bash
-ssh <host> 'DETACH=1 RUN_ID=failover_1 redis-py-test-app/amr_testing_scripts/remote_run.sh'             # all, in the background
-ssh <host> 'DETACH=1 RUN_ID=tls redis-py-test-app/amr_testing_scripts/remote_run.sh cluster_tls'       # one topology
-ssh <host> redis-py-test-app/amr_testing_scripts/remote_run.sh cluster async:basic_rw:3                 # in the foreground
-```
-Each run reads `<WORK_DIR>/amr_testing_scripts/.env_vars` when it starts, so edit it between runs to change the next one.
-For another setup side by side, copy it (for example to `.env_vars_long`) and pass `ENV_VARS_FILE=amr_testing_scripts/.env_vars_long`.
-With `DETACH=1` the output goes to `<WORK_DIR>/logs/remote_run_<run id>.log`, and the script prints a `kill -TERM <pid>` command that stops all instances gracefully.
+Every run writes to `<LOGS_ROOT>/<run id>/`, with one folder per instance under `<test type>/<variant>/`.
+When the instances stop, the script prints a table with one row per instance, and writes it to `summary.md` and `summary.csv` in the run folder.
+To print it again: `python3 amr_testing_scripts/summarize_run.py logs/runs/<run id>`.
 
 ## Manual Installation
 
