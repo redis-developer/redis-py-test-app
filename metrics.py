@@ -187,6 +187,10 @@ class MetricsCollector:
             metrics.total_count += 1
             metrics.total_duration += duration
             metrics.latencies.append(duration)
+            if duration > 0.1:
+                self.logger.warning(
+                    f"Slow {operation}: {duration * 1000:.1f} ms success={success}"
+                )
 
             if success:
                 metrics.success_count += 1
